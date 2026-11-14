@@ -317,7 +317,6 @@ func (d *diffImport) write() error {
 			continue
 		}
 		// insert new relation
-		importProgress.AddRelations(1)
 		relations <- rel
 	}
 
@@ -330,7 +329,6 @@ func (d *diffImport) write() error {
 			continue
 		}
 		// insert new way
-		importProgress.AddWays(1)
 		ways <- way
 	}
 
@@ -345,7 +343,6 @@ func (d *diffImport) write() error {
 		}
 		if node != nil {
 			// insert new node
-			importProgress.AddNodes(1)
 			nodes <- node
 		}
 	}

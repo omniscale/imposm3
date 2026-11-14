@@ -2,6 +2,7 @@ package cache
 
 import (
 	"os"
+	"sync"
 	"testing"
 
 	osm "github.com/omniscale/go-osm"
@@ -46,6 +47,49 @@ func TestDiffCache(t *testing.T) {
 		t.Fatal(ids)
 	}
 
+}
+
+// The writers of a diff import add refs concurrently, and a rebuilt relation adds again refs that are there: no ref is
+// lost and none is doubled
+func TestConcurrentRefAdds(t *testing.T) {
+	cacheDir, _ := os.MkdirTemp("", "imposm_test")
+	defer os.RemoveAll(cacheDir)
+
+	cache, err := newCoordsRefIndex(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	var wg sync.WaitGroup
+	for w := int64(1); w <= 16; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// the same nodes in every way: the adds share their bunches
+			way := osm.Way{}
+			way.ID = w
+			for n := int64(0); n < 500; n++ {
+				way.Nodes = append(way.Nodes, osm.Node{Element: osm.Element{ID: n * 3}})
+			}
+			for range 3 {
+				cache.AddFromWay(&way)
+			}
+		}()
+	}
+	wg.Wait()
+
+	for n := int64(0); n < 500; n++ {
+		refs := cache.Get(n * 3)
+		if len(refs) != 16 {
+			t.Fatalf("node %d: %v", n*3, refs)
+		}
+		for i, ref := range refs {
+			if ref != int64(i+1) {
+				t.Fatalf("node %d: %v", n*3, refs)
+			}
+		}
+	}
 }
 
 func TestWriteDiff(t *testing.T) {
