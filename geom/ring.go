@@ -18,6 +18,15 @@ type ring struct {
 	outer       bool
 }
 
+// The smallest id of the ways of the ring
+func (r *ring) firstWayID() int64 {
+	id := r.ways[0].ID
+	for _, w := range r.ways[1:] {
+		id = min(id, w.ID)
+	}
+	return id
+}
+
 func (r *ring) isClosed() bool {
 	return len(r.refs) >= 4 && r.refs[0] == r.refs[len(r.refs)-1]
 }
