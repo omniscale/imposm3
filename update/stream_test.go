@@ -29,7 +29,7 @@ func TestStreamBatchValidation(t *testing.T) {
 	if err != nil || batch.ID != 2 || len(batch.Files) != 2 {
 		t.Fatalf("unexpected decode: %+v %v", batch, err)
 	}
-	for _, count := range []int{64, 65} {
+	for _, count := range []int{maxStreamFiles, maxStreamFiles + 1} {
 		files := make([]string, count)
 		for i := range files {
 			files[i] = fmt.Sprintf("%d.osc.gz", i)
@@ -39,7 +39,7 @@ func TestStreamBatchValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = decodeStreamBatch(data)
-		if (err == nil) != (count == 64) {
+		if (err == nil) != (count == maxStreamFiles) {
 			t.Fatalf("unexpected validation of %d files: %v", count, err)
 		}
 	}

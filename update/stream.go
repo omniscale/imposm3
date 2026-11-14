@@ -19,6 +19,9 @@ import (
 	"github.com/omniscale/imposm3/mapping"
 )
 
+// A day of minute diffs: a batch is one transaction, and a longer lag imports in several
+const maxStreamFiles = 1440
+
 type streamBatch struct {
 	ID    uint64   `json:"id"`
 	Files []string `json:"files"`
@@ -29,8 +32,8 @@ func decodeStreamBatch(data []byte) (streamBatch, error) {
 	if err := json.Unmarshal(data, &batch); err != nil {
 		return batch, err
 	}
-	if batch.ID == 0 || len(batch.Files) == 0 || len(batch.Files) > 64 {
-		return batch, fmt.Errorf("expected a positive id and 1..64 diff files")
+	if batch.ID == 0 || len(batch.Files) == 0 || len(batch.Files) > maxStreamFiles {
+		return batch, fmt.Errorf("expected a positive id and 1..%d diff files", maxStreamFiles)
 	}
 	seen := make(map[string]bool)
 	for _, file := range batch.Files {
@@ -130,43 +133,39 @@ func Stream(opts config.Base, input io.Reader, output io.Writer) error {
 		if err != nil {
 			return err
 		}
-		inTransaction := false
+		// One transaction and one write for the whole batch: each relation, way and node is inserted once, from the
+		// caches after the last file, however many of the files change it or its members
+		if err := fullDB.Begin(); err != nil {
+			return err
+		}
+		inTransaction := true
 		defer func() {
 			if inTransaction {
 				fullDB.Abort()
 			}
 		}()
+		batch := newDiffImport(fullDB, tagmapping, opts.Srid, limiter, expireor, osmCache, diffCache)
+		defer batch.close()
 		var last replication.Sequence
-		commit := func() error {
-			if err := fullDB.End(); err != nil {
-				return err
-			}
-			inTransaction = false
-			if err := osmCache.Coords.Flush(); err != nil {
-				return err
-			}
-			diffCache.Flush()
-			return markImported(last, lastStateFile)
-		}
 		for seq := range nextSeq {
-			if !inTransaction {
-				if err := fullDB.Begin(); err != nil {
-					return err
-				}
-				inTransaction = true
-			}
-			if err := importDiffFile(seq.Filename, fullDB, tagmapping, opts.Srid, limiter, expireor, osmCache, diffCache); err != nil {
+			if err := batch.parse(seq.Filename); err != nil {
 				return err
 			}
 			last = seq
-			if !opts.CommitLatest {
-				if err := commit(); err != nil {
-					return err
-				}
-			}
 		}
-		if inTransaction {
-			if err := commit(); err != nil {
+		if err := batch.write(); err != nil {
+			return err
+		}
+		if err := fullDB.End(); err != nil {
+			return err
+		}
+		inTransaction = false
+		if err := osmCache.Coords.Flush(); err != nil {
+			return err
+		}
+		diffCache.Flush()
+		if last.Filename != "" {
+			if err := markImported(last, lastStateFile); err != nil {
 				return err
 			}
 		}

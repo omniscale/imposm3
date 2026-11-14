@@ -659,3 +659,44 @@ func TestClosedAndOpenRing(t *testing.T) {
 		t.Fatal("geometry not valid", g.AsWkt(geom.Geom))
 	}
 }
+
+// The parts and holes of a multipolygon come in the same order at every build: the tiles cut from it depend on that
+// order, and an import that rebuilds a relation with its parts in another order changes them
+func TestMultiPolygonPartsAndHolesInAStableOrder(t *testing.T) {
+	square := func(id int64, x, y, size float64) osm.Way {
+		return makeWay(id, osm.Tags{}, []coord{
+			{id * 10, x, y}, {id*10 + 1, x + size, y}, {id*10 + 2, x + size, y + size}, {id*10 + 3, x, y + size}, {id * 10, x, y},
+		})
+	}
+	ways := []osm.Way{square(1, 0, 0, 100), square(2, 200, 0, 40), square(3, 300, 0, 60), square(4, 400, 0, 20), square(5, 500, 0, 40),
+		square(6, 10, 10, 10), square(7, 30, 30, 15), square(8, 60, 60, 5)}
+	var first []byte
+	for i := 0; i < 40; i++ {
+		rel := osm.Relation{Element: osm.Element{ID: 1, Tags: osm.Tags{"type": "multipolygon"}}}
+		for j := range ways {
+			way := ways[j]
+			way.Refs = append([]int64(nil), way.Refs...)
+			way.Nodes = append([]osm.Node(nil), way.Nodes...)
+			rel.Members = append(rel.Members, osm.Member{ID: way.ID, Type: osm.WayMember, Role: "", Way: &way})
+		}
+		geom, err := buildRelation(&rel, 3857)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = geom.Wkb
+			g := geos.NewGeos()
+			parts := []float64{}
+			for _, part := range g.Geoms(geom.Geom) {
+				parts = append(parts, part.Area())
+			}
+			g.Finish()
+			// Largest first; the two squares of 40 x 40 by the smaller way id
+			if len(parts) != 5 || parts[0] < parts[1] || parts[1] < parts[2] || parts[2] < parts[3] || parts[3] < parts[4] {
+				t.Fatalf("parts not ordered by area: %v", parts)
+			}
+		} else if string(geom.Wkb) != string(first) {
+			t.Fatalf("build %d gave another geometry", i)
+		}
+	}
+}

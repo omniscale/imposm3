@@ -108,7 +108,7 @@ func buildRings(rel *osm.Relation, maxRingGap float64) ([]*ring, error) {
 		return nil, err
 	}
 
-	// sort by area (large to small)
+	// sort by area (large to small), equal areas by their first way: the order of the parts and holes in the geometry
 	for _, r := range completeRings {
 		r.area = r.geom.Area()
 	}
@@ -119,9 +119,14 @@ func buildRings(rel *osm.Relation, maxRingGap float64) ([]*ring, error) {
 
 type sortableRingsDesc []*ring
 
-func (r sortableRingsDesc) Len() int           { return len(r) }
-func (r sortableRingsDesc) Less(i, j int) bool { return r[i].area > r[j].area }
-func (r sortableRingsDesc) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
+func (r sortableRingsDesc) Len() int { return len(r) }
+func (r sortableRingsDesc) Less(i, j int) bool {
+	if r[i].area != r[j].area {
+		return r[i].area > r[j].area
+	}
+	return r[i].firstWayID() < r[j].firstWayID()
+}
+func (r sortableRingsDesc) Swap(i, j int) { r[i], r[j] = r[j], r[i] }
 
 // buildRelGeometry builds the geometry of rel by creating a multipolygon of all rings.
 // rings need to be sorted by area (large to small).
@@ -161,10 +166,17 @@ func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (*geos.Geo
 		g.PreparedDestroy(testGeom)
 	}
 
+	// Shells and holes in the order of the rings, not of the maps: a map iterates in another order every time
 	var polygons []*geos.Geom
-	for shell := range shells {
+	for _, shell := range rings {
+		if !shells[shell] {
+			continue
+		}
 		var interiors []*geos.Geom
-		for hole := range shell.holes {
+		for _, hole := range rings {
+			if !shell.holes[hole] {
+				continue
+			}
 			ring := g.Clone(g.ExteriorRing(hole.geom))
 			g.Destroy(hole.geom)
 			if ring == nil {

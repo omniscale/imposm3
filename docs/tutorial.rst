@@ -260,26 +260,32 @@ After completing that request, the process writes and flushes::
   OK 41
 
 The ``id`` is a positive, coordinator-supplied correlation ID, not a replication
-sequence or an exactly-once token. Each request accepts 1--64 distinct ``.osc.gz``
+sequence or an exactly-once token. Each request accepts 1--1440 distinct ``.osc.gz``
 filenames and is limited to 1 MiB. The coordinator must supply files in order;
 normal matching ``.state.txt`` handling and skipping of already imported diffs
 apply. Wait for ``OK`` before reading the resulting source state or sending the
 next request. Diagnostics go to stderr; do not merge stderr into the protocol
 stream.
 
-Before ``OK``, database commits, coordinate/reference buffer flushes, LevelDB WAL
+A request is applied as one change in one database transaction: each file in
+turn updates the caches and removes the rows of what it changes and of what
+depends on it, then every element it touched is written once, from the caches
+after the last file. A relation whose member nodes change in many of the files
+is built once per request, not once per file, and the writers build geometries
+concurrently.
+
+Before ``OK``, the database commit, coordinate/reference buffer flushes, LevelDB WAL
 synchronization and state-file synchronization have completed. If tile expiry
 is configured, its output is flushed before acknowledgement too. There is no
 open database transaction while waiting for another request. The normal
-``-force``, ``-commit-latest``, ``-quiet`` and expiry options are supported;
-``-commit-latest`` commits the database after each request's last imported file.
+``-force``, ``-quiet`` and expiry options are supported.
 
 Close stdin and wait for process exit to stop cleanly. Invalid requests, import,
 output or synchronization errors terminate the process without acknowledging the
 failed request; later requests are not processed. This mode does not retry a
 failed import automatically. PostgreSQL and the separate LevelDB caches are
-**not one atomic transaction**: an unacknowledged batch may have partially
-modified them, and earlier files may already have committed. Recover from a
+**not one atomic transaction**: an unacknowledged batch rolls back in the
+database but may have modified the caches. Recover from a
 consistent checkpoint/backup rather than assuming the whole request rolled back.
 A lost acknowledgement is not an exactly-once guarantee.
 

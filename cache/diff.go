@@ -184,6 +184,8 @@ func init() {
 // bunchRefCache
 type bunchRefCache struct {
 	cache
+	// Add, DeleteRef and Delete read, change and write back a bunch of ids: writers that share an index must not interleave
+	update       sync.Mutex
 	linearImport bool
 	buffer       idRefBunches
 	write        chan idRefBunches
@@ -285,6 +287,8 @@ func (index *bunchRefCache) Get(id int64) []int64 {
 }
 
 func (index *bunchRefCache) Add(id, ref int64) error {
+	index.update.Lock()
+	defer index.update.Unlock()
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
 	data, err := index.db.Get(index.ro, keyBuf)
@@ -314,6 +318,8 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
+	index.update.Lock()
+	defer index.update.Unlock()
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
@@ -343,6 +349,8 @@ func (index *bunchRefCache) Delete(id int64) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
+	index.update.Lock()
+	defer index.update.Unlock()
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
