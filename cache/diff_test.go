@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	osm "github.com/omniscale/go-osm"
+	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
 )
 
@@ -83,6 +84,80 @@ func TestConcurrentRefAdds(t *testing.T) {
 	}
 }
 
+func TestRefAddsAcrossBunches(t *testing.T) {
+	index := NewDiffCache(t.TempDir())
+	if err := index.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+
+	// The way crosses bunch boundaries, repeats a node, and shares a node
+	// with another way. Its node order is significant for geometry.
+	nodeIDs := []int64{130, 63, 65, 64, 63, 1}
+	way := osm.Way{Element: osm.Element{ID: 42}}
+	for _, id := range nodeIDs {
+		way.Nodes = append(way.Nodes, osm.Node{Element: osm.Element{ID: id}})
+	}
+	if err := index.Coords.Add(64, 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := index.Coords.Add(65, 99); err != nil {
+		t.Fatal(err)
+	}
+	index.Coords.AddFromWay(&way)
+
+	// Get(130) would hide any entries carried over from the previous bunch.
+	key := idToKeyBuf(index.Coords.getBunchID(130))
+	data, err := index.Coords.db.Get(index.Coords.ro, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := binary.UnmarshalIDRefsBunch2(data, nil); len(got) != 1 || got[0].ID != 130 {
+		t.Fatalf("bunch for node 130: got %v, want only node 130", got)
+	}
+
+	index.Coords.AddFromWay(&way)
+	for i, id := range nodeIDs {
+		if way.Nodes[i].ID != id {
+			t.Fatalf("way node %d moved", id)
+		}
+		want := []int64{42}
+		if id == 65 {
+			want = []int64{42, 99}
+		}
+		if got := index.Coords.Get(id); !slices.Equal(got, want) {
+			t.Fatalf("node %d: got way refs %v, want %v", id, got, want)
+		}
+	}
+
+	members := []osm.Member{
+		{Type: osm.WayMember, ID: 130}, {Type: osm.NodeMember, ID: 64},
+		{Type: osm.RelationMember, ID: 20}, {Type: osm.NodeMember, ID: 1},
+		{Type: osm.WayMember, ID: 2}, {Type: osm.NodeMember, ID: 64},
+	}
+	original := slices.Clone(members)
+	index.Ways.AddFromMembers(50, members)
+	index.CoordsRel.AddFromMembers(50, members)
+	for i, m := range original {
+		if m.ID != members[i].ID || m.Type != members[i].Type {
+			t.Fatalf("relation member %d moved", m.ID)
+		}
+		var ways, nodes []int64
+		switch m.Type {
+		case osm.WayMember:
+			ways = []int64{50}
+		case osm.NodeMember:
+			nodes = []int64{50}
+		}
+		if got := index.Ways.Get(m.ID); !slices.Equal(got, ways) {
+			t.Fatalf("member %d: got way-to-relation refs %v, want %v", m.ID, got, ways)
+		}
+		if got := index.CoordsRel.Get(m.ID); !slices.Equal(got, nodes) {
+			t.Fatalf("member %d: got node-to-relation refs %v, want %v", m.ID, got, nodes)
+		}
+	}
+}
+
 func TestWriteDiff(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
@@ -131,6 +206,26 @@ func BenchmarkWriteDiff(b *testing.B) {
 		cache.Flush()
 	}
 
+}
+
+func BenchmarkAddFromWayExistingRefs(b *testing.B) {
+	index, err := newCoordsRefIndex(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer index.Close()
+
+	// Rebuilding a relation revisits the refs of its unchanged member ways.
+	// Interleave eight nodes from each of 64 bunches.
+	way := osm.Way{Element: osm.Element{ID: 42}, Nodes: make([]osm.Node, 512)}
+	for i := range way.Nodes {
+		way.Nodes[i].ID = int64((1+i%64)*64 + i/64)
+	}
+	index.AddFromWay(&way)
+	b.ReportAllocs()
+	for b.Loop() {
+		index.AddFromWay(&way)
+	}
 }
 
 func TestMergeIDRefs(t *testing.T) {

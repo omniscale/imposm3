@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 
@@ -286,32 +287,85 @@ func (index *bunchRefCache) Get(id int64) []int64 {
 }
 
 func (index *bunchRefCache) Add(id, ref int64) error {
-	index.updateMu.Lock()
-	defer index.updateMu.Unlock()
+	bunch := idRefBunch{id: index.getBunchID(id)}
+	return index.addBunchRefs(&bunch, []int64{id}, ref)
+}
 
-	keyBuf := idToKeyBuf(index.getBunchID(id))
+// addRefs takes ownership of ids so it can group them without reordering OSM elements.
+func (index *bunchRefCache) addRefs(ids []int64, ref int64) {
+	if !slices.IsSorted(ids) {
+		slices.Sort(ids)
+	}
+	var bunch idRefBunch // Reuse the decoded refs across bunches in this call.
+	for len(ids) > 0 {
+		bunch.id = index.getBunchID(ids[0])
+		end := 1
+		for end < len(ids) && index.getBunchID(ids[end]) == bunch.id {
+			end++
+		}
+		if err := index.addBunchRefs(&bunch, ids[:end], ref); err != nil {
+			log.Printf("[error] adding ref %d to bunch %d: %v", ref, bunch.id, err)
+		}
+		ids = ids[end:]
+	}
+}
 
-	data, err := index.db.Get(index.ro, keyBuf)
+func (index *bunchRefCache) readBunch(key []byte, bunch *idRefBunch) error {
+	data, err := index.db.Get(index.ro, key)
 	if err != nil {
 		return err
 	}
-
-	var idRefs []element.IDRefs
 	if data != nil {
-		idRefs = idRefsPool.get()
-		defer idRefsPool.release(idRefs)
-		idRefs = binary.UnmarshalIDRefsBunch2(data, idRefs)
+		bunch.idRefs = binary.UnmarshalIDRefsBunch2(data, bunch.idRefs)
+	} else {
+		bunch.idRefs = bunch.idRefs[:0]
+	}
+	return nil
+}
+
+func (bunch *idRefBunch) hasRefs(ids []int64, ref int64) bool {
+	for _, id := range ids {
+		entry := bunch.get(id)
+		if entry == nil {
+			return false
+		}
+		if _, found := slices.BinarySearch(entry.Refs, ref); !found {
+			return false
+		}
+	}
+	return true
+}
+
+func (index *bunchRefCache) addBunchRefs(bunch *idRefBunch, ids []int64, ref int64) error {
+	key := idToKeyBuf(bunch.id)
+	if err := index.readBunch(key, bunch); err != nil {
+		return err
+	}
+	if bunch.hasRefs(ids, ref) {
+		return nil
 	}
 
-	idRefBunch := idRefBunch{index.getBunchID(id), idRefs}
-	idRef := idRefBunch.getCreate(id)
-	idRef.Add(ref)
-
-	data = bytePool.get()
+	// Another writer may have updated the bunch since the unlocked check.
+	index.updateMu.Lock()
+	defer index.updateMu.Unlock()
+	if err := index.readBunch(key, bunch); err != nil {
+		return err
+	}
+	changed := false
+	for _, id := range ids {
+		entry := bunch.getCreate(id)
+		before := len(entry.Refs)
+		entry.Add(ref)
+		if len(entry.Refs) != before {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	data := binary.MarshalIDRefsBunch2(bunch.idRefs, bytePool.get())
 	defer bytePool.release(data)
-	data = binary.MarshalIDRefsBunch2(idRefBunch.idRefs, data)
-
-	return index.db.Put(index.wo, keyBuf, data)
+	return index.db.Put(index.wo, key, data)
 }
 
 func (index *bunchRefCache) DeleteRef(id, ref int64) error {
@@ -377,13 +431,17 @@ func (index *bunchRefCache) Delete(id int64) error {
 }
 
 func (index *CoordsRefIndex) AddFromWay(way *osm.Way) {
-	for _, node := range way.Nodes {
-		if index.linearImport {
+	if index.linearImport {
+		for _, node := range way.Nodes {
 			index.addc <- idRef{id: node.ID, ref: way.ID}
-		} else {
-			index.Add(node.ID, way.ID)
 		}
+		return
 	}
+	ids := make([]int64, len(way.Nodes))
+	for i, node := range way.Nodes {
+		ids[i] = node.ID
+	}
+	index.addRefs(ids, way.ID)
 }
 
 func (index *CoordsRefIndex) DeleteFromWay(way *osm.Way) {
@@ -396,27 +454,26 @@ func (index *CoordsRefIndex) DeleteFromWay(way *osm.Way) {
 }
 
 func (index *CoordsRelRefIndex) AddFromMembers(relID int64, members []osm.Member) {
-	for _, member := range members {
-		if member.Type == osm.NodeMember {
-			if index.linearImport {
-				index.addc <- idRef{id: member.ID, ref: relID}
-			} else {
-				index.Add(member.ID, relID)
-			}
-		}
-	}
+	index.addFromMembers(relID, members, osm.NodeMember)
 }
 
 func (index *WaysRefIndex) AddFromMembers(relID int64, members []osm.Member) {
+	index.addFromMembers(relID, members, osm.WayMember)
+}
+
+func (index *bunchRefCache) addFromMembers(relID int64, members []osm.Member, memberType osm.MemberType) {
+	var ids []int64
 	for _, member := range members {
-		if member.Type == osm.WayMember {
-			if index.linearImport {
-				index.addc <- idRef{id: member.ID, ref: relID}
-			} else {
-				index.Add(member.ID, relID)
-			}
+		if member.Type != memberType {
+			continue
+		}
+		if index.linearImport {
+			index.addc <- idRef{id: member.ID, ref: relID}
+		} else {
+			ids = append(ids, member.ID)
 		}
 	}
+	index.addRefs(ids, relID)
 }
 
 // SetLinearImport optimizes the cache for write operations.
