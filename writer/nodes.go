@@ -79,7 +79,7 @@ func (nw *NodeWriter) buildAndInsert(g *geos.Geos, n *osm.Node, matches []mappin
 		return false, err
 	}
 	if nw.limiter != nil {
-		parts, err := nw.limiter.Clip(point)
+		parts, err := nw.limiter.ClipWithContext(g, point)
 		if err != nil {
 			return false, err
 		}
@@ -88,6 +88,7 @@ func (nw *NodeWriter) buildAndInsert(g *geos.Geos, n *osm.Node, matches []mappin
 			return false, nil
 		}
 	}
+	geom.RowContext = g
 	if err := nw.inserter.InsertPoint(n.Element, geom, matches); err != nil {
 		return false, err
 	}

@@ -384,14 +384,16 @@ func BenchmarkClipper(b *testing.B) {
 	defer limiter.Close()
 
 	geom := g.FromWkt("LINESTRING(1106543 7082055, 1107105.2 7087540.0)")
+	defer g.Destroy(geom)
 	for i := 0; i < b.N; i++ {
-		result, err := limiter.Clip(geom)
+		result, err := limiter.ClipWithContext(g, geom)
 		if err != nil {
 			b.Fatal(err)
 		}
 		if len(result) != 2 {
 			b.Fatal()
 		}
+		g.DestroyAll(result)
 	}
 }
 
@@ -405,13 +407,13 @@ func TestClipOwnership(t *testing.T) {
 	defer limiter.Close()
 	inside := g.Point(1106543, 7082055)
 	defer g.Destroy(inside)
-	parts, err := limiter.Clip(inside)
+	parts, err := limiter.ClipWithContext(g, inside)
 	if err != nil || len(parts) != 1 || parts[0] != inside {
 		t.Fatal("contained point should be returned by reference", err)
 	}
 	line := g.FromWkt("LINESTRING(1106543 7082055, 1107105.2 7087540.0)")
 	defer g.Destroy(line)
-	parts, err = limiter.Clip(line)
+	parts, err = limiter.ClipWithContext(g, line)
 	if err != nil || len(parts) != 2 {
 		t.Fatal("expected two clipped lines", err)
 	}

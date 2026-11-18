@@ -20,6 +20,28 @@ func TestFinishReleasesWriter(t *testing.T) {
 	g.Finish()
 }
 
+func TestBounds(t *testing.T) {
+	g := NewGeos()
+	defer g.Finish()
+	for _, tc := range []struct {
+		wkt  string
+		want Bounds
+	}{
+		{"POLYGON EMPTY", NilBounds},
+		{"POINT(1 2)", NilBounds},
+		{"LINESTRING(1 2, 1 2)", NilBounds},
+		{"LINESTRING(4 2, 1 2)", MakeBounds(1, 2, 4, 2)},
+		{"LINESTRING(4 2, 4 -1)", MakeBounds(4, -1, 4, 2)},
+		{"POLYGON((1 -2, 4 2, -3 5, 1 -2))", MakeBounds(-3, -2, 4, 5)},
+	} {
+		geom := g.FromWkt(tc.wkt)
+		if got := geom.Bounds(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.wkt, got, tc.want)
+		}
+		g.Destroy(geom)
+	}
+}
+
 func BenchmarkWKB(b *testing.B) {
 	g := NewGeos()
 	defer g.Finish()

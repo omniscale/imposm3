@@ -17,6 +17,9 @@ type GeometryError struct {
 type Geometry struct {
 	Geom *geos.Geom
 	Wkb  []byte
+	// RowContext is the writer goroutine's GEOS handle, borrowed during row
+	// evaluation. Standalone callers may leave it nil.
+	RowContext *geos.Geos
 }
 
 func (e *GeometryError) Error() string {

@@ -152,30 +152,19 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) i
 		return insertNotMatched
 	}
 
-	// prepare relation (build rings)
-	prepedRel, err := geomp.PrepareRelation(r, rw.srid, rw.maxGap)
+	geom, err := geomp.BuildRelation(geos, r, rw.maxGap)
 	if err != nil {
 		if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
 			log.Println("[warn]: ", err)
 		}
 		return insertFailed
 	}
-
-	// build the multipolygon
-	geom, err := prepedRel.Build()
-	if geom.Geom != nil {
-		defer geos.Destroy(geom.Geom)
-	}
-	if err != nil {
-		if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
-			log.Println("[warn]: ", err)
-		}
-		return insertFailed
-	}
+	defer geos.Destroy(geom.Geom)
+	geom.RowContext = geos
 
 	if rw.limiter != nil {
 		start := time.Now()
-		parts, err := rw.limiter.Clip(geom.Geom)
+		parts, err := rw.limiter.ClipWithContext(geos, geom.Geom)
 		if err != nil {
 			log.Println("[warn]: ", err)
 			return insertFailed
@@ -190,7 +179,8 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) i
 		for _, g := range parts {
 			rel := osm.Relation(*r)
 			rel.ID = rw.relID(r.ID)
-			geom = geomp.Geometry{Geom: g, Wkb: geos.AsEwkbHex(g)}
+			geom.Geom = g
+			geom.Wkb = geos.AsEwkbHex(g)
 			err := rw.inserter.InsertPolygon(rel.Element, geom, matches)
 			if err != nil {
 				if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
@@ -291,6 +281,7 @@ func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos
 		}
 		rel := osm.Relation(*r)
 		rel.ID = rw.relID(r.ID)
+		gelem.RowContext = geos
 		rw.inserter.InsertRelationMember(rel, m, mi, gelem, relMemberMatches)
 		geos.Destroy(g)
 	}

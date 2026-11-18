@@ -28,8 +28,30 @@ GEOSContextHandle_t initGEOS_r_debug() {
 	return initGEOS_r(devnull, debug_wrap);
 }
 
-void initGEOS_debug() {
-    return initGEOS(devnull, debug_wrap);
+int geomBounds(GEOSContextHandle_t handle, const GEOSGeometry *geom, double *bounds) {
+#if GEOS_VERSION_MAJOR > 3 || (GEOS_VERSION_MAJOR == 3 && GEOS_VERSION_MINOR >= 11)
+    return GEOSGeom_getExtent_r(handle, geom, &bounds[0], &bounds[1], &bounds[2], &bounds[3]);
+#else
+    GEOSGeometry *envelope = GEOSEnvelope_r(handle, geom);
+    if (!envelope) return 0;
+    const GEOSGeometry *ring = GEOSGetExteriorRing_r(handle, envelope);
+    const GEOSCoordSequence *seq = ring ? GEOSGeom_getCoordSeq_r(handle, ring) : NULL;
+    unsigned int size;
+    int ok = seq && GEOSCoordSeq_getSize_r(handle, seq, &size) && size > 0;
+    for (unsigned int i = 0; ok && i < size; i++) {
+        double x, y;
+        if (!GEOSCoordSeq_getX_r(handle, seq, i, &x) || !GEOSCoordSeq_getY_r(handle, seq, i, &y)) {
+            ok = 0;
+            break;
+        }
+        if (i == 0 || x < bounds[0]) bounds[0] = x;
+        if (i == 0 || y < bounds[1]) bounds[1] = y;
+        if (i == 0 || x > bounds[2]) bounds[2] = x;
+        if (i == 0 || y > bounds[3]) bounds[3] = y;
+    }
+    GEOSGeom_destroy_r(handle, envelope);
+    return ok;
+#endif
 }
 
 typedef struct {

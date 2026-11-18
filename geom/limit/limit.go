@@ -70,7 +70,7 @@ func splitParams(bounds geos.Bounds, maxGrids int, minGridWidth float64) (float6
 }
 
 func splitPolygonAtAutoGrid(g *geos.Geos, geom *geos.Geom, minGridWidth float64) ([]*geos.Geom, error) {
-	geomBounds := geom.Bounds()
+	geomBounds := g.Bounds(geom)
 	if geomBounds == geos.NilBounds {
 		return nil, errors.New("couldn't create bounds for geom")
 	}
@@ -85,7 +85,7 @@ func splitPolygonAtGrid(g *geos.Geos, geom *geos.Geom, gridWidth, currentGridWid
 			g.DestroyAll(result)
 		}
 	}()
-	geomBounds := geom.Bounds()
+	geomBounds := g.Bounds(geom)
 	if geomBounds == geos.NilBounds {
 		return nil, errors.New("couldn't create bounds for geom")
 	}
@@ -228,7 +228,7 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (_ *Limiter, 
 		if l.bufferedGeom == nil {
 			return nil, errors.New("unable to simplify limitto polygons")
 		}
-		l.bufferedBbox = l.bufferedGeom.Bounds()
+		l.bufferedBbox = g.Bounds(l.bufferedGeom)
 		l.bufferedPrep = g.Prepare(l.bufferedGeom)
 		if l.bufferedPrep == nil {
 			return nil, errors.New("unable to prepare limitto polygons")
@@ -310,7 +310,12 @@ func filterGeometryByType(g *geos.Geos, geom *geos.Geom, targetType string) []*g
 func (l *Limiter) Clip(geom *geos.Geom) ([]*geos.Geom, error) {
 	g := geos.NewGeos()
 	defer g.Finish()
+	return l.ClipWithContext(g, geom)
+}
 
+// ClipWithContext clips geom using the caller's GEOS handle. A fully contained
+// geometry is returned as-is. The caller owns any newly created parts.
+func (l *Limiter) ClipWithContext(g *geos.Geos, geom *geos.Geom) ([]*geos.Geom, error) {
 	// check if geom is completely contained
 	l.geomPrepMu.Lock()
 	if g.PreparedContains(l.geomPrep, geom) {
@@ -416,7 +421,7 @@ func flattenLineStrings(g *geos.Geos, geoms []*geos.Geom) []*geos.Geom {
 func filterInvalidLineStrings(g *geos.Geos, geoms []*geos.Geom) []*geos.Geom {
 	var result []*geos.Geom
 	for _, geom := range geoms {
-		if geom.Length() > 1e-9 {
+		if g.Length(geom) > 1e-9 {
 			result = append(result, geom)
 		} else {
 			g.Destroy(geom)

@@ -266,6 +266,7 @@ func TestAreaColumn(t *testing.T) {
 		{"POLYGON ((1665035 11920408, 1665035 11920770, 1664673 11920770, 1664673 11920408, 1665035 11920408))", 11903.427734, WebmercArea},
 	}
 	g := geos.NewGeos()
+	defer g.Finish()
 	for _, test := range tests {
 		ggeom := g.FromWkt(test.wkt)
 		if ggeom == nil {
@@ -278,9 +279,13 @@ func TestAreaColumn(t *testing.T) {
 		elem := &osm.Element{}
 		match := Match{}
 
-		if v := test.areaFunc("", elem, &geometry, match); v.(float32) != test.expected {
-			t.Errorf("%v %f != %f", test.wkt, v, test.expected)
+		for _, ctx := range []*geos.Geos{nil, g} {
+			geometry.RowContext = ctx
+			if v := test.areaFunc("", elem, &geometry, match); v.(float32) != test.expected {
+				t.Errorf("%v %f != %f", test.wkt, v, test.expected)
+			}
 		}
+		g.Destroy(ggeom)
 	}
 }
 

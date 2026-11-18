@@ -8,7 +8,7 @@ package geos
 extern void goLogString(char *msg);
 extern void debug_wrap(const char *fmt, ...);
 extern GEOSContextHandle_t initGEOS_r_debug();
-extern void initGEOS_debug();
+extern int geomBounds(GEOSContextHandle_t, const GEOSGeometry *, double *);
 */
 import "C"
 
@@ -64,11 +64,6 @@ func (g *Geos) Finish() {
 		C.finishGEOS_r(g.v)
 		g.v = nil
 	}
-}
-
-func init() {
-	// The context-free measurement methods use the global GEOS API.
-	C.initGEOS_debug()
 }
 
 // take transfers ownership to a GEOS constructor or destructor.
@@ -303,19 +298,31 @@ func (g *Geos) MakeValid(geom *Geom) (*Geom, error) {
 	return fixed, nil
 }
 
-func (g *Geom) Area() float64 {
-	defer runtime.KeepAlive(g)
+func (geom *Geom) Area() float64 {
+	g := NewGeos()
+	defer g.Finish()
+	return g.Area(geom)
+}
+
+func (g *Geos) Area(geom *Geom) float64 {
+	defer runtime.KeepAlive(geom)
 	var area C.double
-	if ret := C.GEOSArea(g.v, &area); ret == 1 {
+	if ret := C.GEOSArea_r(g.v, geom.v, &area); ret == 1 {
 		return float64(area)
 	}
 	return 0
 }
 
-func (g *Geom) Length() float64 {
-	defer runtime.KeepAlive(g)
+func (geom *Geom) Length() float64 {
+	g := NewGeos()
+	defer g.Finish()
+	return g.Length(geom)
+}
+
+func (g *Geos) Length(geom *Geom) float64 {
+	defer runtime.KeepAlive(geom)
 	var length C.double
-	if ret := C.GEOSLength(g.v, &length); ret == 1 {
+	if ret := C.GEOSLength_r(g.v, geom.v, &length); ret == 1 {
 		return float64(length)
 	}
 	return 0
@@ -339,43 +346,21 @@ func MakeBounds(minx, miny, maxx, maxy float64) Bounds {
 
 var NilBounds = Bounds{1e20, 1e20, -1e20, -1e20}
 
-func (g *Geom) Bounds() Bounds {
-	defer runtime.KeepAlive(g)
-	geom := C.GEOSEnvelope(g.v)
-	if geom == nil {
-		return NilBounds
-	}
-	defer C.GEOSGeom_destroy(geom)
-	extRing := C.GEOSGetExteriorRing(geom)
-	if extRing == nil {
-		return NilBounds
-	}
-	cs := C.GEOSGeom_getCoordSeq(extRing)
-	var csLen C.uint
-	C.GEOSCoordSeq_getSize(cs, &csLen)
-	minx := 1.e+20
-	maxx := -1e+20
-	miny := 1.e+20
-	maxy := -1e+20
-	var temp C.double
-	for i := 0; i < int(csLen); i++ {
-		C.GEOSCoordSeq_getX(cs, C.uint(i), &temp)
-		x := float64(temp)
-		if x < minx {
-			minx = x
-		}
-		if x > maxx {
-			maxx = x
-		}
-		C.GEOSCoordSeq_getY(cs, C.uint(i), &temp)
-		y := float64(temp)
-		if y < miny {
-			miny = y
-		}
-		if y > maxy {
-			maxy = y
-		}
-	}
+func (geom *Geom) Bounds() Bounds {
+	g := NewGeos()
+	defer g.Finish()
+	return g.Bounds(geom)
+}
 
-	return Bounds{minx, miny, maxx, maxy}
+func (g *Geos) Bounds(geom *Geom) Bounds {
+	defer runtime.KeepAlive(geom)
+	var b [4]C.double
+	if C.geomBounds(g.v, geom.v, &b[0]) == 0 {
+		return NilBounds
+	}
+	// The original envelope-based API returns NilBounds for a point envelope.
+	if b[0] == b[2] && b[1] == b[3] {
+		return NilBounds
+	}
+	return MakeBounds(float64(b[0]), float64(b[1]), float64(b[2]), float64(b[3]))
 }

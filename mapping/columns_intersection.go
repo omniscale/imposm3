@@ -93,8 +93,11 @@ func (c *intersectionColumn) value(_ string, _ *osm.Element, geom *geom.Geometry
 	defer runtime.KeepAlive(c)
 	s := c.set
 	if geom != nil && geom.Geom != nil {
-		g := geos.NewGeos()
-		defer g.Finish()
+		g := geom.RowContext
+		if g == nil {
+			g = geos.NewGeos()
+			defer g.Finish()
+		}
 		for _, i := range g.IndexQuery(s.index, geom.Geom) {
 			f := &s.features[i]
 			f.mu.Lock()

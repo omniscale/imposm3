@@ -101,15 +101,17 @@ func BenchmarkIntersectsFeatureField(b *testing.B) {
 	match := Match{}
 	elem := osm.Element{}
 	g := geos.NewGeos()
+	defer g.Finish()
 	hits := 0
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// 2,49 : 9,54
 		p := g.Point(proj.WgsToMerc(rand.Float64()*7+2, rand.Float64()*5+49))
-		geom := geomp.Geometry{Geom: p}
+		geom := geomp.Geometry{Geom: p, RowContext: g}
 		if value := makeValue("", &elem, &geom, match); value == "BE" || value == "NL" {
 			hits += 1
 		}
+		g.Destroy(p)
 	}
 	if b.N > 100 && hits < 1 {
 		b.Error("expected more hits than", hits)
@@ -132,15 +134,17 @@ func BenchmarkIntersectsField(b *testing.B) {
 	match := Match{}
 	elem := osm.Element{}
 	g := geos.NewGeos()
+	defer g.Finish()
 	hits := 0
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// 2,49 : 9,54
 		p := g.Point(proj.WgsToMerc(rand.Float64()*7+2, rand.Float64()*5+49))
-		geom := geomp.Geometry{Geom: p}
+		geom := geomp.Geometry{Geom: p, RowContext: g}
 		if value := makeValue("", &elem, &geom, match); value == true {
 			hits += 1
 		}
+		g.Destroy(p)
 	}
 	if b.N > 100 && hits < 1 {
 		b.Error("expected more hits than", hits)
@@ -171,7 +175,7 @@ func TestMappingClosesIntersectionFeatures(t *testing.T) {
 	if len(match) != 1 {
 		t.Fatal("expected a matching table")
 	}
-	row := match[0].Row(&node.Element, &geomp.Geometry{Geom: point})
+	row := match[0].Row(&node.Element, &geomp.Geometry{Geom: point, RowContext: g})
 	if len(row) != 1 || row[0] != "NL" {
 		t.Fatal(row)
 	}
@@ -179,5 +183,8 @@ func TestMappingClosesIntersectionFeatures(t *testing.T) {
 	m.Close()
 	if len(m.intersectionColumns) != 0 || len(set.features) != 0 {
 		t.Fatal("closed mapping retained its features")
+	}
+	if !g.IsValid(point) {
+		t.Fatal("writer context should still be usable after closing the mapping")
 	}
 }

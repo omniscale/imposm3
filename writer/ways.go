@@ -174,10 +174,11 @@ func (ww *WayWriter) buildAndInsert(
 	if err != nil {
 		return insertFailed, err
 	}
+	geom.RowContext = g
 
 	status := insertSucceeded
 	if ww.limiter != nil {
-		parts, err := ww.limiter.Clip(geom.Geom)
+		parts, err := ww.limiter.ClipWithContext(g, geom.Geom)
 		if err != nil {
 			return insertFailed, err
 		}
@@ -187,7 +188,8 @@ func (ww *WayWriter) buildAndInsert(
 			status = insertSkipped
 		}
 		for _, p := range parts {
-			geom = geomp.Geometry{Geom: p, Wkb: g.AsEwkbHex(p)}
+			geom.Geom = p
+			geom.Wkb = g.AsEwkbHex(p)
 			if isPolygon {
 				if err := ww.inserter.InsertPolygon(way.Element, geom, matches); err != nil {
 					return insertFailed, err

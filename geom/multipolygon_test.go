@@ -1,6 +1,7 @@
 package geom
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -27,11 +28,39 @@ func makeWay(id int64, tags osm.Tags, coords []coord) osm.Way {
 }
 
 func buildRelation(rel *osm.Relation, srid int) (Geometry, error) {
-	prep, err := PrepareRelation(rel, srid, 0.1)
-	if err != nil {
-		return Geometry{}, err
+	g := geos.NewGeos()
+	defer g.Finish()
+	g.SetHandleSrid(srid)
+	return BuildRelation(g, rel, 0.1)
+}
+
+func TestBuildRelationEWKB(t *testing.T) {
+	way := makeWay(1, nil, []coord{{1, 0, 0}, {2, 4, 0}, {3, 0, 4}, {1, 0, 0}})
+	for _, srid := range []int{4326, 3857} {
+		rel := osm.Relation{Members: []osm.Member{{Type: osm.WayMember, ID: way.ID, Way: &way}}}
+		prep, err := PrepareRelation(&rel, srid, 0.1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := prep.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := geos.NewGeos()
+		defer g.Finish()
+		defer g.Destroy(want.Geom)
+		g.SetHandleSrid(srid)
+		for range 2 {
+			got, err := BuildRelation(g, &rel, 0.1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Destroy(got.Geom)
+			if !bytes.Equal(got.Wkb, want.Wkb) {
+				t.Errorf("SRID %d: got EWKB %s, want %s", srid, got.Wkb, want.Wkb)
+			}
+		}
 	}
-	return prep.Build()
 }
 
 func TestSimplePolygonWithHole(t *testing.T) {

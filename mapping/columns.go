@@ -10,6 +10,7 @@ import (
 	"github.com/omniscale/imposm3/log"
 
 	"github.com/omniscale/imposm3/geom"
+	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/mapping/config"
 	"github.com/pkg/errors"
 )
@@ -140,26 +141,30 @@ func MakePseudoArea(columnName string, columnType ColumnType, column config.Colu
 }
 
 func Area(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
-	if geom.Geom == nil {
-		return nil
-	}
-	area := geom.Geom.Area()
-	if area == 0.0 {
-		return nil
-	}
-	return float32(area)
+	return geometryArea(geom, false)
 }
 
 func WebmercArea(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
-	if geom.Geom == nil {
+	return geometryArea(geom, true)
+}
+
+func geometryArea(geom *geom.Geometry, webmerc bool) any {
+	if geom == nil || geom.Geom == nil {
 		return nil
 	}
-	area := geom.Geom.Area()
+	g := geom.RowContext
+	if g == nil {
+		g = geos.NewGeos()
+		defer g.Finish()
+	}
+	area := g.Area(geom.Geom)
 	if area == 0.0 {
 		return nil
 	}
-
-	bounds := geom.Geom.Bounds()
+	if !webmerc {
+		return float32(area)
+	}
+	bounds := g.Bounds(geom.Geom)
 	midY := bounds.MinY + (bounds.MaxY-bounds.MinY)/2
 
 	pole := 6378137 * math.Pi // 20037508.342789244

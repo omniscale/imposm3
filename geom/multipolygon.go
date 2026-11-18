@@ -17,7 +17,9 @@ type PreparedRelation struct {
 // PrepareRelation is the first step in building a (multi-)polygon of a Relation.
 // It builds rings from all ways and returns an error if there are unclosed rings.
 func PrepareRelation(rel *osm.Relation, srid int, maxRingGap float64) (PreparedRelation, error) {
-	rings, err := buildRings(rel, maxRingGap)
+	g := geos.NewGeos()
+	defer g.Finish()
+	rings, err := buildRings(g, rel, maxRingGap)
 	if err != nil {
 		return PreparedRelation{}, err
 	}
@@ -30,8 +32,20 @@ func (prep *PreparedRelation) Build() (Geometry, error) {
 	g := geos.NewGeos()
 	g.SetHandleSrid(prep.srid)
 	defer g.Finish()
+	return buildRelationFromRings(g, prep.rel, prep.rings)
+}
 
-	geom, err := buildRelGeometry(g, prep.rel, prep.rings)
+// BuildRelation builds and serializes the relation using the SRID configured on g.
+func BuildRelation(g *geos.Geos, rel *osm.Relation, maxRingGap float64) (Geometry, error) {
+	rings, err := buildRings(g, rel, maxRingGap)
+	if err != nil {
+		return Geometry{}, err
+	}
+	return buildRelationFromRings(g, rel, rings)
+}
+
+func buildRelationFromRings(g *geos.Geos, rel *osm.Relation, rings []*ring) (Geometry, error) {
+	geom, err := buildRelGeometry(g, rel, rings)
 	if err != nil {
 		return Geometry{}, err
 	}
@@ -53,14 +67,12 @@ func destroyRings(g *geos.Geos, rings []*ring) {
 	}
 }
 
-func buildRings(rel *osm.Relation, maxRingGap float64) ([]*ring, error) {
+func buildRings(g *geos.Geos, rel *osm.Relation, maxRingGap float64) ([]*ring, error) {
 	var rings []*ring
 	var incompleteRings []*ring
 	var completeRings []*ring
 	var mergedRings []*ring
 	var err error
-	g := geos.NewGeos()
-	defer g.Finish()
 
 	defer func() {
 		if err != nil {
@@ -111,7 +123,7 @@ func buildRings(rel *osm.Relation, maxRingGap float64) ([]*ring, error) {
 
 	// sort by area (large to small)
 	for _, r := range completeRings {
-		r.area = r.geom.Area()
+		r.area = g.Area(r.geom)
 	}
 	sort.Sort(sortableRingsDesc(completeRings))
 
