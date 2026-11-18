@@ -184,6 +184,7 @@ func init() {
 // bunchRefCache
 type bunchRefCache struct {
 	cache
+	updateMu     sync.Mutex // Updates read and replace an entire LevelDB bunch.
 	linearImport bool
 	buffer       idRefBunches
 	write        chan idRefBunches
@@ -285,6 +286,9 @@ func (index *bunchRefCache) Get(id int64) []int64 {
 }
 
 func (index *bunchRefCache) Add(id, ref int64) error {
+	index.updateMu.Lock()
+	defer index.updateMu.Unlock()
+
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
 	data, err := index.db.Get(index.ro, keyBuf)
@@ -314,6 +318,8 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
+	index.updateMu.Lock()
+	defer index.updateMu.Unlock()
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
@@ -343,6 +349,8 @@ func (index *bunchRefCache) Delete(id int64) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
+	index.updateMu.Lock()
+	defer index.updateMu.Unlock()
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 

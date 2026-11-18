@@ -2,6 +2,8 @@ package cache
 
 import (
 	"os"
+	"slices"
+	"sync"
 	"testing"
 
 	osm "github.com/omniscale/go-osm"
@@ -46,6 +48,39 @@ func TestDiffCache(t *testing.T) {
 		t.Fatal(ids)
 	}
 
+}
+
+func TestConcurrentRefAdds(t *testing.T) {
+	index, err := newCoordsRefIndex(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+
+	// All ways share the same nodes, so their updates touch the same bunch.
+	nodes := make([]osm.Node, 64)
+	for i := range nodes {
+		nodes[i].ID = int64(64 + i)
+	}
+	wayIDs := make([]int64, 16)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range wayIDs {
+		wayID := int64(i + 1)
+		wayIDs[i] = wayID
+		wg.Go(func() {
+			<-start
+			index.AddFromWay(&osm.Way{Element: osm.Element{ID: wayID}, Nodes: nodes})
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	for _, node := range nodes {
+		if got := index.Get(node.ID); !slices.Equal(got, wayIDs) {
+			t.Fatalf("node %d: got way refs %v, want %v", node.ID, got, wayIDs)
+		}
+	}
 }
 
 func TestWriteDiff(t *testing.T) {
