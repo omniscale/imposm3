@@ -134,7 +134,6 @@ NextRel:
 			}
 		}
 	}
-	rw.wg.Done()
 }
 
 func (rw *RelationWriter) addDiffCacheRefs(relID int64, members []osm.Member) {
@@ -181,6 +180,7 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) i
 			log.Println("[warn]: ", err)
 			return insertFailed
 		}
+		defer destroyClippedParts(geos, geom.Geom, parts)
 		if duration := time.Since(start); duration > time.Minute {
 			log.Printf("[warn]: clipping relation %d to -limitto took %s", r.ID, duration)
 		}
@@ -277,20 +277,22 @@ func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos
 			return insertFailed
 		}
 
-		var gelem geomp.Geometry
 		if g == nil {
 			g = geos.FromWkt("POLYGON EMPTY")
-			gelem = geomp.Geometry{Geom: g, Wkb: geos.AsEwkbHex(g)}
-		} else {
-			gelem, err = geomp.AsGeomElement(geos, g)
-			if err != nil {
-				log.Println("[warn]: ", err)
+			if g == nil {
 				return insertFailed
 			}
+		}
+		gelem, err := geomp.AsGeomElement(geos, g)
+		if err != nil {
+			geos.Destroy(g)
+			log.Println("[warn]: ", err)
+			return insertFailed
 		}
 		rel := osm.Relation(*r)
 		rel.ID = rw.relID(r.ID)
 		rw.inserter.InsertRelationMember(rel, m, mi, gelem, relMemberMatches)
+		geos.Destroy(g)
 	}
 	return insertSucceeded
 }

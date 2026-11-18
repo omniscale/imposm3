@@ -195,9 +195,6 @@ func ReadPbf(
 	for i := 0; int64(i) < nCoords; i++ {
 		coordsSync.Add(1)
 		waitWriter.Go(func() {
-			var skip, hit int
-			g := geos.NewGeos()
-			defer g.Finish()
 			for nds := range coords {
 				if nds == nil {
 					coordsSync.Done()
@@ -208,14 +205,7 @@ func ReadPbf(
 					continue
 				}
 				if withLimiter {
-					for i := range nds {
-						if !limiter.IntersectsBuffer(g, nds[i].Long, nds[i].Lat) {
-							skip++
-							nds[i].ID = osmcache.SKIP
-						} else {
-							hit++
-						}
-					}
+					limitNodes(limiter, nds)
 				}
 				cache.Coords.PutCoords(nds)
 				progress.AddCoords(len(nds))
@@ -226,8 +216,6 @@ func ReadPbf(
 	for i := 0; int64(i) < nNodes; i++ {
 		coordsSync.Add(1)
 		waitWriter.Go(func() {
-			g := geos.NewGeos()
-			defer g.Finish()
 			m := tagmapping.NodeTagFilter()
 			for nds := range nodes {
 				if nds == nil {
@@ -244,11 +232,9 @@ func ReadPbf(
 					if len(nds[i].Tags) > 0 {
 						numWithTags++
 					}
-					if withLimiter {
-						if !limiter.IntersectsBuffer(g, nds[i].Long, nds[i].Lat) {
-							nds[i].ID = osmcache.SKIP
-						}
-					}
+				}
+				if withLimiter {
+					limitNodes(limiter, nds)
 				}
 				cache.Nodes.PutNodes(nds)
 				progress.AddNodes(numWithTags)
@@ -257,9 +243,24 @@ func ReadPbf(
 	}
 	ctx := context.Background()
 	if err := parser.Parse(ctx); err != nil {
+		// On a block read error the parser can return before its workers.
+		// Its first-way barrier also runs at EOF and drains ordered node data.
+		coordsSync.Wait()
 		return errors.Wrap(err, "parsing PBF")
 	}
 	waitWriter.Wait()
 
 	return nil
+}
+
+// A batch shares one handle across its buffer checks. Idle readers hold no
+// native resources, including if the PBF parser leaves its outputs open.
+func limitNodes(limiter *limit.Limiter, nodes []osm.Node) {
+	g := geos.NewGeos()
+	defer g.Finish()
+	for i := range nodes {
+		if !limiter.IntersectsBuffer(g, nodes[i].Long, nodes[i].Lat) {
+			nodes[i].ID = osmcache.SKIP
+		}
+	}
 }

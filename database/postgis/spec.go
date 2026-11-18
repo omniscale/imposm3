@@ -152,15 +152,17 @@ func NewTableSpec(pg *PostGIS, t *config.Table) (*TableSpec, error) {
 		Srid:         pg.Config.Srid,
 	}
 	for _, column := range t.Columns {
-		columnType, err := mapping.MakeColumnType(column)
-		if err != nil {
-			return nil, err
+		// Row builders own column functions. SQL generation only needs their types.
+		columnType, ok := mapping.AvailableColumnTypes[column.Type]
+		if !ok {
+			return nil, errors.Errorf("unhandled type %s", column.Type)
 		}
 		pgType, ok := pgTypes[columnType.GoType]
 		if !ok {
 			return nil, errors.Errorf("unhandled column type %v, using string type", columnType)
 		}
-		col := ColumnSpec{column.Name, *columnType, pgType}
+		columnType.FromMember = column.FromMember
+		col := ColumnSpec{column.Name, columnType, pgType}
 		spec.Columns = append(spec.Columns, col)
 	}
 	return &spec, nil

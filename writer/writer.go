@@ -8,6 +8,7 @@ import (
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/expire"
+	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
 	"github.com/omniscale/imposm3/proj"
 	"github.com/omniscale/imposm3/stats"
@@ -57,8 +58,7 @@ func (writer *OsmElemWriter) Start() {
 		concurrency = runtime.NumCPU()
 	}
 	for i := 0; i < concurrency; i++ {
-		writer.wg.Add(1)
-		go writer.writer.loop()
+		writer.wg.Go(writer.writer.loop)
 	}
 }
 
@@ -91,4 +91,14 @@ func (writer *OsmElemWriter) NodeToSrid(node *osm.Node) {
 		panic("invalid srid. only 4326 and 3857 are supported")
 	}
 	node.Long, node.Lat = proj.WgsToMerc(node.Long, node.Lat)
+}
+
+// Clip returns the input when fully contained. Only newly allocated parts
+// are owned in addition to the input.
+func destroyClippedParts(g *geos.Geos, input *geos.Geom, parts []*geos.Geom) {
+	for _, part := range parts {
+		if part != input {
+			g.Destroy(part)
+		}
+	}
 }

@@ -146,3 +146,38 @@ func BenchmarkIntersectsField(b *testing.B) {
 		b.Error("expected more hits than", hits)
 	}
 }
+
+func TestMappingClosesIntersectionFeatures(t *testing.T) {
+	m, err := New([]byte(`tables:
+  places:
+    type: point
+    mapping: {place: [city]}
+    columns:
+      - {name: country, type: geojson_intersects_feature, args: {geojson: be_nl_bounds.geojson, property: FIPS_CNTRY}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if len(m.intersectionColumns) != 1 {
+		t.Fatalf("expected one feature set, got %d", len(m.intersectionColumns))
+	}
+	g := geos.NewGeos()
+	defer g.Finish()
+	point := g.Point(proj.WgsToMerc(4.8542, 52.5726))
+	defer g.Destroy(point)
+	node := osm.Node{Element: osm.Element{Tags: osm.Tags{"place": "city"}}}
+	match := m.PointMatcher.MatchNode(&node)
+	if len(match) != 1 {
+		t.Fatal("expected a matching table")
+	}
+	row := match[0].Row(&node.Element, &geomp.Geometry{Geom: point})
+	if len(row) != 1 || row[0] != "NL" {
+		t.Fatal(row)
+	}
+	set := m.intersectionColumns[0].set
+	m.Close()
+	if len(m.intersectionColumns) != 0 || len(set.features) != 0 {
+		t.Fatal("closed mapping retained its features")
+	}
+}

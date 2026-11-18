@@ -137,7 +137,6 @@ func (ww *WayWriter) loop() {
 			ww.diffCache.Coords.AddFromWay(w)
 		}
 	}
-	ww.wg.Done()
 }
 
 func (ww *WayWriter) buildAndInsert(
@@ -157,7 +156,11 @@ func (ww *WayWriter) buildAndInsert(
 	if isPolygon {
 		geosgeom, err = geomp.Polygon(g, way.Nodes)
 		if err == nil {
-			geosgeom, err = g.MakeValid(geosgeom)
+			polygon := geosgeom
+			geosgeom, err = g.MakeValid(polygon)
+			if err != nil {
+				g.Destroy(polygon)
+			}
 		}
 	} else {
 		geosgeom, err = geomp.LineString(g, way.Nodes)
@@ -166,6 +169,7 @@ func (ww *WayWriter) buildAndInsert(
 		return insertFailed, err
 	}
 
+	defer g.Destroy(geosgeom)
 	geom, err := geomp.AsGeomElement(g, geosgeom)
 	if err != nil {
 		return insertFailed, err
@@ -177,6 +181,7 @@ func (ww *WayWriter) buildAndInsert(
 		if err != nil {
 			return insertFailed, err
 		}
+		defer destroyClippedParts(g, geosgeom, parts)
 		if len(parts) == 0 {
 			// outside of limitto
 			status = insertSkipped

@@ -6,10 +6,11 @@ package geos
 #include <stdlib.h>
 */
 import "C"
-import "github.com/omniscale/imposm3/log"
+import "runtime"
 
 type PreparedGeom struct {
-	v *C.GEOSPreparedGeometry
+	v    *C.GEOSPreparedGeometry
+	base *Geom
 }
 
 func (g *Geos) Prepare(geom *Geom) *PreparedGeom {
@@ -17,10 +18,12 @@ func (g *Geos) Prepare(geom *Geom) *PreparedGeom {
 	if prep == nil {
 		return nil
 	}
-	return &PreparedGeom{prep}
+	return &PreparedGeom{v: prep, base: geom}
 }
 
 func (g *Geos) PreparedContains(a *PreparedGeom, b *Geom) bool {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSPreparedContains_r(g.v, a.v, b.v)
 	if result == 1 {
 		return true
@@ -30,6 +33,8 @@ func (g *Geos) PreparedContains(a *PreparedGeom, b *Geom) bool {
 }
 
 func (g *Geos) PreparedIntersects(a *PreparedGeom, b *Geom) bool {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSPreparedIntersects_r(g.v, a.v, b.v)
 	if result == 1 {
 		return true
@@ -39,10 +44,9 @@ func (g *Geos) PreparedIntersects(a *PreparedGeom, b *Geom) bool {
 }
 
 func (g *Geos) PreparedDestroy(geom *PreparedGeom) {
-	if geom.v != nil {
+	if geom != nil && geom.v != nil {
 		C.GEOSPreparedGeom_destroy_r(g.v, geom.v)
 		geom.v = nil
-	} else {
-		log.Printf("double free?")
+		geom.base = nil
 	}
 }

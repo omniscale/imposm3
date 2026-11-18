@@ -6,8 +6,8 @@ package geos
 #include <stdlib.h>
 */
 import "C"
-
 import (
+	"runtime"
 	"unsafe"
 )
 
@@ -18,7 +18,7 @@ func (g *Geos) FromWkt(wkt string) *Geom {
 	if geom == nil {
 		return nil
 	}
-	return &Geom{geom}
+	return &Geom{v: geom}
 }
 
 func (g *Geos) FromWkb(wkb []byte) *Geom {
@@ -29,31 +29,34 @@ func (g *Geos) FromWkb(wkb []byte) *Geom {
 	if geom == nil {
 		return nil
 	}
-	return &Geom{geom}
+	return &Geom{v: geom}
 }
 
 func (g *Geos) AsWkt(geom *Geom) string {
+	defer runtime.KeepAlive(geom)
 	str := C.GEOSGeomToWKT_r(g.v, geom.v)
 	if str == nil {
 		return ""
 	}
 	result := C.GoString(str)
-	C.free(unsafe.Pointer(str))
+	C.GEOSFree_r(g.v, unsafe.Pointer(str))
 	return result
 }
 
 func (g *Geos) AsWkb(geom *Geom) []byte {
+	defer runtime.KeepAlive(geom)
 	var size C.size_t
 	buf := C.GEOSGeomToWKB_buf_r(g.v, geom.v, &size)
 	if buf == nil {
 		return nil
 	}
 	result := C.GoBytes(unsafe.Pointer(buf), C.int(size))
-	C.free(unsafe.Pointer(buf))
+	C.GEOSFree_r(g.v, unsafe.Pointer(buf))
 	return result
 }
 
 func (g *Geos) AsEwkbHex(geom *Geom) []byte {
+	defer runtime.KeepAlive(geom)
 	if g.wkbwriter == nil {
 		g.wkbwriter = C.GEOSWKBWriter_create_r(g.v)
 		if g.wkbwriter == nil {
@@ -74,7 +77,7 @@ func (g *Geos) AsEwkbHex(geom *Geom) []byte {
 		return nil
 	}
 	result := C.GoBytes(unsafe.Pointer(buf), C.int(size))
-	C.free(unsafe.Pointer(buf))
+	C.GEOSFree_r(g.v, unsafe.Pointer(buf))
 
 	return result
 

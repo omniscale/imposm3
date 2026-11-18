@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"os"
+	"runtime"
 	"slices"
 
 	"regexp"
@@ -84,6 +85,7 @@ const (
 )
 
 type Mapping struct {
+	intersectionColumns   []*intersectionColumn
 	Conf                  config.Mapping
 	PointMatcher          NodeMatcher
 	LineStringMatcher     WayMatcher
@@ -114,9 +116,20 @@ func New(b []byte) (*Mapping, error) {
 
 	err = mapping.createMatcher()
 	if err != nil {
+		mapping.Close()
 		return nil, err
 	}
 	return &mapping, nil
+}
+
+// Close releases native resources after all users of the mapping have stopped.
+func (m *Mapping) Close() {
+	for _, column := range m.intersectionColumns {
+		column.cleanup.Stop()
+		column.set.close()
+		runtime.KeepAlive(column)
+	}
+	m.intersectionColumns = nil
 }
 
 func (m *Mapping) prepare() error {
@@ -195,7 +208,7 @@ func (m *Mapping) tables(tableType TableType) (map[string]*rowBuilder, error) {
 	result := make(map[string]*rowBuilder)
 	for name, t := range m.Conf.Tables {
 		if TableType(t.Type) == tableType || TableType(t.Type) == GeometryTable {
-			result[name], err = makeRowBuilder(t)
+			result[name], err = m.makeRowBuilder(t)
 			if err != nil {
 				return nil, errors.Wrapf(err, "creating row builder for %s", name)
 			}
@@ -205,14 +218,14 @@ func (m *Mapping) tables(tableType TableType) (map[string]*rowBuilder, error) {
 	return result, nil
 }
 
-func makeRowBuilder(tbl *config.Table) (*rowBuilder, error) {
+func (m *Mapping) makeRowBuilder(tbl *config.Table) (*rowBuilder, error) {
 	result := rowBuilder{}
 
 	for _, mappingColumn := range tbl.Columns {
 		column := valueBuilder{}
 		column.key = Key(mappingColumn.Key)
 
-		columnType, err := MakeColumnType(mappingColumn)
+		columnType, err := m.makeColumnType(mappingColumn)
 		if err != nil {
 			return nil, errors.Wrapf(err, "creating column %s", mappingColumn.Name)
 		}
@@ -223,17 +236,22 @@ func makeRowBuilder(tbl *config.Table) (*rowBuilder, error) {
 }
 
 func MakeColumnType(c *config.Column) (*ColumnType, error) {
+	return (*Mapping)(nil).makeColumnType(c)
+}
+
+func (m *Mapping) makeColumnType(c *config.Column) (*ColumnType, error) {
 	columnType, ok := AvailableColumnTypes[c.Type]
 	if !ok {
 		return nil, errors.Errorf("unhandled type %s", c.Type)
 	}
 
 	if columnType.MakeFunc != nil {
+		columnType.owner = m
 		makeValue, err := columnType.MakeFunc(c.Name, columnType, *c)
 		if err != nil {
 			return nil, err
 		}
-		columnType = ColumnType{columnType.Name, columnType.GoType, makeValue, nil, nil, columnType.FromMember}
+		columnType = ColumnType{Name: columnType.Name, GoType: columnType.GoType, Func: makeValue}
 	}
 	columnType.FromMember = c.FromMember
 	return &columnType, nil

@@ -39,11 +39,24 @@ func importDiffFile(
 	if err != nil {
 		return errors.Wrap(err, "opening diff file")
 	}
-	defer f.Close()
 	parser, err := diff.NewGZIP(f, config)
 	if err != nil {
+		f.Close()
 		return errors.Wrap(err, "initializing diff parser")
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	parseDone := make(chan struct{})
+	var parseErr error
+	go func() {
+		defer close(parseDone)
+		parseErr = parser.Parse(ctx)
+	}()
+	defer func() {
+		cancel()
+		f.Close() // interrupt any remaining reads on an early return
+		<-parseDone
+	}()
 
 	db.EnableGeneralizeUpdates()
 
@@ -67,57 +80,17 @@ func importDiffFile(
 	wayTagFilter := tagmapping.WayTagFilter()
 	nodeTagFilter := tagmapping.NodeTagFilter()
 
-	relations := make(chan *osm.Relation)
-	ways := make(chan *osm.Way)
-	nodes := make(chan *osm.Node)
-
-	relWriter := writer.NewRelationWriter(osmCache, diffCache,
-		tagmapping.Conf.SingleIDSpace,
-		relations,
-		db, parseProgress,
-		tagmapping.PolygonMatcher,
-		tagmapping.RelationMatcher,
-		tagmapping.RelationMemberMatcher,
-		srid)
-	relWriter.SetLimiter(geometryLimiter)
-	relWriter.SetExpireor(expireor)
-	relWriter.Start()
-
-	wayWriter := writer.NewWayWriter(osmCache, diffCache,
-		tagmapping.Conf.SingleIDSpace,
-		ways, db,
-		parseProgress,
-		tagmapping.PolygonMatcher,
-		tagmapping.LineStringMatcher,
-		srid)
-	wayWriter.SetLimiter(geometryLimiter)
-	wayWriter.SetExpireor(expireor)
-	wayWriter.Start()
-
-	nodeWriter := writer.NewNodeWriter(osmCache, nodes, db,
-		parseProgress,
-		tagmapping.PointMatcher,
-		srid)
-	nodeWriter.SetLimiter(geometryLimiter)
-	nodeWriter.SetExpireor(expireor)
-	nodeWriter.Start()
-
 	nodeIDs := make(map[int64]struct{})
 	wayIDs := make(map[int64]struct{})
 	relIDs := make(map[int64]struct{})
 
 	step := log.Step("Parsing changes, updating cache and removing elements")
 
-	g := geos.NewGeos()
-	defer g.Finish()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel() // make sure parser is stopped if we return early with an error
-
-	parseError := make(chan error)
-	go func() {
-		parseError <- parser.Parse(ctx)
-	}()
+	var g *geos.Geos
+	if geometryLimiter != nil {
+		g = geos.NewGeos()
+		defer g.Finish()
+	}
 
 	for elem := range diffs {
 		if elem.Rel != nil {
@@ -226,9 +199,9 @@ func importDiffFile(
 	parseProgress.Stop()
 	step()
 
-	err = <-parseError
-	if err != nil {
-		return errors.Wrapf(err, "parsing diff %s", oscFile)
+	<-parseDone
+	if parseErr != nil {
+		return errors.Wrapf(parseErr, "parsing diff %s", oscFile)
 	}
 
 	step = log.Step("Importing added/modified elements")
@@ -259,6 +232,69 @@ func importDiffFile(
 		}
 	}
 
+	err = writeDiffElements(db, tagmapping, srid, geometryLimiter, expireor, osmCache, diffCache, importProgress, relIDs, wayIDs, nodeIDs)
+	if err != nil {
+		return err
+	}
+	db.GeneralizeUpdates()
+
+	importProgress.Stop()
+	step()
+
+	return nil
+}
+
+func writeDiffElements(
+	db database.Inserter, tagmapping *mapping.Mapping, srid int,
+	geometryLimiter *limit.Limiter, expireor expire.Expireor,
+	osmCache *cache.OSMCache, diffCache *cache.DiffCache, importProgress *stats.Statistics,
+	relIDs, wayIDs, nodeIDs map[int64]struct{},
+) error {
+	relations := make(chan *osm.Relation)
+	ways := make(chan *osm.Way)
+	nodes := make(chan *osm.Node)
+
+	relWriter := writer.NewRelationWriter(osmCache, diffCache,
+		tagmapping.Conf.SingleIDSpace,
+		relations,
+		db, importProgress,
+		tagmapping.PolygonMatcher,
+		tagmapping.RelationMatcher,
+		tagmapping.RelationMemberMatcher,
+		srid)
+	relWriter.SetLimiter(geometryLimiter)
+	relWriter.SetExpireor(expireor)
+	relWriter.Start()
+
+	wayWriter := writer.NewWayWriter(osmCache, diffCache,
+		tagmapping.Conf.SingleIDSpace,
+		ways, db,
+		importProgress,
+		tagmapping.PolygonMatcher,
+		tagmapping.LineStringMatcher,
+		srid)
+	wayWriter.SetLimiter(geometryLimiter)
+	wayWriter.SetExpireor(expireor)
+	wayWriter.Start()
+
+	nodeWriter := writer.NewNodeWriter(osmCache, nodes, db,
+		importProgress,
+		tagmapping.PointMatcher,
+		srid)
+	nodeWriter.SetLimiter(geometryLimiter)
+	nodeWriter.SetExpireor(expireor)
+	nodeWriter.Start()
+
+	defer func() {
+		close(relations)
+		close(ways)
+		close(nodes)
+
+		nodeWriter.Wait()
+		relWriter.Wait()
+		wayWriter.Wait()
+	}()
+
 	for relID := range relIDs {
 		rel, err := osmCache.Relations.GetRelation(relID)
 		if err != nil {
@@ -268,7 +304,6 @@ func importDiffFile(
 			continue
 		}
 		// insert new relation
-		importProgress.AddRelations(1)
 		relations <- rel
 	}
 
@@ -281,7 +316,6 @@ func importDiffFile(
 			continue
 		}
 		// insert new way
-		importProgress.AddWays(1)
 		ways <- way
 	}
 
@@ -296,23 +330,9 @@ func importDiffFile(
 		}
 		if node != nil {
 			// insert new node
-			importProgress.AddNodes(1)
 			nodes <- node
 		}
 	}
-
-	close(relations)
-	close(ways)
-	close(nodes)
-
-	nodeWriter.Wait()
-	relWriter.Wait()
-	wayWriter.Wait()
-
-	db.GeneralizeUpdates()
-
-	importProgress.Stop()
-	step()
 
 	return nil
 }

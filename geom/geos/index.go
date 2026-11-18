@@ -14,6 +14,7 @@ extern void IndexAdd(GEOSContextHandle_t, GEOSSTRtree *, const GEOSGeometry *, s
 */
 import "C"
 import (
+	"runtime"
 	"sync"
 	"unsafe"
 )
@@ -35,6 +36,15 @@ func (g *Geos) CreateIndex() *Index {
 		panic("unable to create tree")
 	}
 	return &Index{tree, &sync.Mutex{}, []IndexGeom{}}
+}
+
+// DestroyIndex releases the tree. The caller owns the indexed geometries.
+func (g *Geos) DestroyIndex(index *Index) {
+	if index != nil && index.v != nil {
+		C.GEOSSTRtree_destroy_r(g.v, index.v)
+		index.v = nil
+		index.geoms = nil
+	}
 }
 
 // IndexAdd adds a geom to the index with the id.
@@ -59,6 +69,7 @@ func (g *Geos) IndexQueryGeoms(index *Index, geom *Geom) []IndexGeom {
 
 // IndexQuery queries the index for intersections with geom.
 func (g *Geos) IndexQuery(index *Index, geom *Geom) []int {
+	defer runtime.KeepAlive(geom)
 	index.mu.Lock()
 	defer index.mu.Unlock()
 	var num C.uint32_t
@@ -66,7 +77,7 @@ func (g *Geos) IndexQuery(index *Index, geom *Geom) []int {
 	if r == nil {
 		return nil
 	}
-	hits := (*[2 << 16]C.uint32_t)(unsafe.Pointer(r))[:num]
+	hits := unsafe.Slice(r, num)
 	defer C.free(unsafe.Pointer(r))
 
 	indices := make([]int, len(hits))

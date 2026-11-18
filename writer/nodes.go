@@ -50,48 +50,46 @@ func (nw *NodeWriter) loop() {
 
 	for n := range nw.nodes {
 		nw.progress.AddNodes(1)
-		if matches := nw.pointMatcher.MatchNode(n); len(matches) > 0 {
-			nw.NodeToSrid(n)
-			point, err := geomp.Point(geos, *n)
-			if err != nil {
-				if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
-					log.Println("[warn]: ", err)
-				}
-				continue
-			}
-
-			geom, err := geomp.AsGeomElement(geos, point)
-			if err != nil {
+		matches := nw.pointMatcher.MatchNode(n)
+		if len(matches) == 0 {
+			continue
+		}
+		nw.NodeToSrid(n)
+		inserted, err := nw.buildAndInsert(geos, n, matches)
+		if err != nil {
+			if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
 				log.Println("[warn]: ", err)
-				continue
 			}
-
-			inserted := false
-			if nw.limiter != nil {
-				parts, err := nw.limiter.Clip(geom.Geom)
-				if err != nil {
-					log.Println("[warn]: ", err)
-					continue
-				}
-				if len(parts) >= 1 {
-					if err := nw.inserter.InsertPoint(n.Element, geom, matches); err != nil {
-						log.Println("[warn]: ", err)
-						continue
-					}
-					inserted = true
-				}
-			} else {
-				if err := nw.inserter.InsertPoint(n.Element, geom, matches); err != nil {
-					log.Println("[warn]: ", err)
-					continue
-				}
-				inserted = true
-			}
-
-			if inserted && nw.expireor != nil {
-				expire.ExpireProjectedNode(nw.expireor, *n, nw.srid)
-			}
+			continue
+		}
+		if inserted && nw.expireor != nil {
+			expire.ExpireProjectedNode(nw.expireor, *n, nw.srid)
 		}
 	}
-	nw.wg.Done()
+}
+
+func (nw *NodeWriter) buildAndInsert(g *geos.Geos, n *osm.Node, matches []mapping.Match) (bool, error) {
+	point, err := geomp.Point(g, *n)
+	if err != nil {
+		return false, err
+	}
+	defer g.Destroy(point)
+	geom, err := geomp.AsGeomElement(g, point)
+	if err != nil {
+		return false, err
+	}
+	if nw.limiter != nil {
+		parts, err := nw.limiter.Clip(point)
+		if err != nil {
+			return false, err
+		}
+		destroyClippedParts(g, point, parts)
+		if len(parts) == 0 {
+			return false, nil
+		}
+	}
+	if err := nw.inserter.InsertPoint(n.Element, geom, matches); err != nil {
+		return false, err
+	}
+	return true, nil
 }

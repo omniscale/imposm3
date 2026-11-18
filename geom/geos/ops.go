@@ -6,8 +6,11 @@ package geos
 #include <stdlib.h>
 */
 import "C"
+import "runtime"
 
 func (g *Geos) Contains(a, b *Geom) bool {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSContains_r(g.v, a.v, b.v)
 	if result == 1 {
 		return true
@@ -17,6 +20,8 @@ func (g *Geos) Contains(a, b *Geom) bool {
 }
 
 func (g *Geos) Intersects(a, b *Geom) bool {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSIntersects_r(g.v, a.v, b.v)
 	if result == 1 {
 		return true
@@ -26,28 +31,32 @@ func (g *Geos) Intersects(a, b *Geom) bool {
 }
 
 func (g *Geos) Intersection(a, b *Geom) *Geom {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSIntersection_r(g.v, a.v, b.v)
 	if result == nil {
 		return nil
 	}
-	geom := &Geom{result}
+	geom := &Geom{v: result}
 	return geom
 }
 
 func (g *Geos) Buffer(geom *Geom, size float64) *Geom {
+	defer runtime.KeepAlive(geom)
 	buffered := C.GEOSBuffer_r(g.v, geom.v, C.double(size), 50)
 	if buffered == nil {
 		return nil
 	}
-	return &Geom{buffered}
+	return &Geom{v: buffered}
 }
 
 func (g *Geos) SimplifyPreserveTopology(geom *Geom, tolerance float64) *Geom {
+	defer runtime.KeepAlive(geom)
 	simplified := C.GEOSTopologyPreserveSimplify_r(g.v, geom.v, C.double(tolerance))
 	if simplified == nil {
 		return nil
 	}
-	return &Geom{simplified}
+	return &Geom{v: simplified}
 }
 
 // UnionPolygons tries to merge polygons.
@@ -70,7 +79,7 @@ func (g *Geos) UnionPolygons(polygons []*Geom) *Geom {
 	if result == nil {
 		return nil
 	}
-	return &Geom{result}
+	return &Geom{v: result}
 }
 
 // LineMerge tries to merge lines. Returns slice of LineStrings.
@@ -88,7 +97,7 @@ func (g *Geos) LineMerge(lines []*Geom) []*Geom {
 	if merged == nil {
 		return nil
 	}
-	geom := &Geom{merged}
+	geom := &Geom{v: merged}
 	if g.Type(geom) == "LineString" {
 		return []*Geom{geom}
 	}

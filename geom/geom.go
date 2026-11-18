@@ -5,6 +5,7 @@ import (
 	"math"
 
 	osm "github.com/omniscale/go-osm"
+	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
@@ -91,7 +92,10 @@ func LineString(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 	}
 	// coordSeq inherited by LineString
 	for i, nd := range nodes {
-		coordSeq.SetXY(g, uint32(i), nd.Long, nd.Lat)
+		if err := coordSeq.SetXY(g, uint32(i), nd.Long, nd.Lat); err != nil {
+			g.DestroyCoordSeq(coordSeq)
+			return nil, err
+		}
 	}
 	geom, err := coordSeq.AsLineString(g)
 	if err != nil {
@@ -117,6 +121,7 @@ func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 	for i, nd := range nodes {
 		err := coordSeq.SetXY(g, uint32(i), nd.Long, nd.Lat)
 		if err != nil {
+			g.DestroyCoordSeq(coordSeq)
 			return nil, err
 		}
 	}
@@ -129,7 +134,6 @@ func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 
 	geom := g.Polygon(ring, nil)
 	if geom == nil {
-		g.Destroy(ring)
 		return nil, errors.New("unable to create polygon")
 	}
 	g.DestroyLater(geom)
@@ -146,4 +150,57 @@ func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
 		Wkb:  wkb,
 		Geom: geom,
 	}, nil
+}
+
+func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
+	coordSeq, err := g.CreateCoordSeq(uint32(len(ls)), 2)
+	if err != nil {
+		return nil, err
+	}
+
+	// coordSeq inherited by LinearRing, no destroy
+	for i, p := range ls {
+		err := coordSeq.SetXY(g, uint32(i), p.Long, p.Lat)
+		if err != nil {
+			g.DestroyCoordSeq(coordSeq)
+			return nil, err
+		}
+	}
+	ring, err := coordSeq.AsLinearRing(g)
+	if err != nil {
+		// coordSeq gets Destroy by GEOS
+		return nil, err
+	}
+
+	return ring, nil
+}
+
+// PolygonFromGeoJSON constructs an owned GEOS polygon.
+func PolygonFromGeoJSON(g *geos.Geos, polygon geojson.Polygon) (*geos.Geom, error) {
+	if len(polygon) == 0 {
+		return nil, errors.New("empty polygon")
+	}
+
+	shell, err := geosRing(g, polygon[0])
+	if err != nil {
+		return nil, err
+	}
+
+	holes := make([]*geos.Geom, len(polygon)-1)
+
+	for i, ls := range polygon[1:] {
+		hole, err := geosRing(g, ls)
+		if err != nil {
+			g.Destroy(shell)
+			g.DestroyAll(holes[:i])
+			return nil, err
+		}
+		holes[i] = hole
+	}
+
+	geom := g.Polygon(shell, holes)
+	if geom == nil {
+		return nil, errors.New("unable to create polygon")
+	}
+	return geom, nil
 }

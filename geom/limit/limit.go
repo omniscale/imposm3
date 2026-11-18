@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	geomp "github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/log"
@@ -77,13 +78,18 @@ func splitPolygonAtAutoGrid(g *geos.Geos, geom *geos.Geom, minGridWidth float64)
 	return splitPolygonAtGrid(g, geom, gridWidth, currentGridWidth)
 }
 
-func splitPolygonAtGrid(g *geos.Geos, geom *geos.Geom, gridWidth, currentGridWidth float64) ([]*geos.Geom, error) {
+func splitPolygonAtGrid(g *geos.Geos, geom *geos.Geom, gridWidth, currentGridWidth float64) (_ []*geos.Geom, err error) {
 	var result []*geos.Geom
+	defer func() {
+		if err != nil {
+			g.DestroyAll(result)
+		}
+	}()
 	geomBounds := geom.Bounds()
 	if geomBounds == geos.NilBounds {
 		return nil, errors.New("couldn't create bounds for geom")
 	}
-	for _, bounds := range tileBounds(geom.Bounds(), currentGridWidth) {
+	for _, bounds := range tileBounds(geomBounds, currentGridWidth) {
 		clipGeom := g.BoundsPolygon(bounds)
 		if clipGeom == nil {
 			return nil, errors.New("couldn't create bounds polygon")
@@ -93,30 +99,38 @@ func splitPolygonAtGrid(g *geos.Geos, geom *geos.Geom, gridWidth, currentGridWid
 		if part == nil {
 			return nil, errors.New("couldn't create intersection")
 		}
-		if !g.IsEmpty(part) && strings.HasSuffix(g.Type(part), "Polygon") {
-			if gridWidth >= currentGridWidth {
-				result = append(result, part)
-			} else {
-				moreParts, err := splitPolygonAtGrid(g, part, gridWidth, currentGridWidth/2.0)
-				g.Destroy(part)
-				if err != nil {
-					return nil, err
-				}
-				result = append(result, moreParts...)
-			}
+		if g.IsEmpty(part) || !strings.HasSuffix(g.Type(part), "Polygon") {
+			g.Destroy(part)
+			continue
 		}
+		if gridWidth >= currentGridWidth {
+			result = append(result, part)
+			continue
+		}
+		moreParts, err := splitPolygonAtGrid(g, part, gridWidth, currentGridWidth/2)
+		g.Destroy(part)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, moreParts...)
 	}
 	return result, nil
+}
+
+type indexedPart struct {
+	mu   sync.Mutex
+	geom *geos.Geom
 }
 
 type Limiter struct {
 	// for quick intersections of small geometries
 	index *geos.Index
+	parts []indexedPart
 	// for direct intersections of large geometries
 	geom *geos.Geom
 	// for quick contains checks
 	geomPrep   *geos.PreparedGeom
-	geomPrepMu *sync.Mutex
+	geomPrepMu sync.Mutex
 
 	// bufferedXxx for diff elements
 	// (we keep more data at the boundary to be able to build
@@ -125,11 +139,13 @@ type Limiter struct {
 	// for quick coarse contains checks
 	bufferedBbox geos.Bounds
 	// for quick contains checks
+	bufferedGeom   *geos.Geom
 	bufferedPrep   *geos.PreparedGeom
-	bufferedPrepMu *sync.Mutex
+	bufferedPrepMu sync.Mutex
 }
 
-func NewFromGeoJSON(source string, buffer float64, targetSRID int) (*Limiter, error) {
+// NewFromGeoJSON builds a limiter. Call Close after its last use.
+func NewFromGeoJSON(source string, buffer float64, targetSRID int) (_ *Limiter, err error) {
 	f, err := os.Open(source)
 	if err != nil {
 		return nil, err
@@ -144,23 +160,24 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (*Limiter, er
 	g := geos.NewGeos()
 	defer g.Finish()
 
-	index := g.CreateIndex()
+	l := &Limiter{index: g.CreateIndex()}
+	var bufferedPolygons, polygons []*geos.Geom
+	defer func() {
+		if err != nil {
+			l.destroy(g)
+			g.DestroyAll(bufferedPolygons)
+			g.DestroyAll(polygons)
+		}
+	}()
 
-	var bufferedPolygons []*geos.Geom
-	var polygons []*geos.Geom
-
-	withBuffer := false
-	if buffer != 0.0 {
-		withBuffer = true
-	}
-
-	if withBuffer {
+	if buffer != 0 {
 		for _, feature := range features {
-			geom, err := geosPolygon(g, feature.Polygon)
+			geom, err := geomp.PolygonFromGeoJSON(g, feature.Polygon)
 			if err != nil {
 				return nil, err
 			}
 			simplified := g.SimplifyPreserveTopology(geom, 0.01)
+			g.Destroy(geom)
 			if simplified == nil {
 				return nil, errors.New("couldn't simplify limitto")
 			}
@@ -178,7 +195,7 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (*Limiter, er
 			// transforms polygon in-place
 			transformPolygon(feature.Polygon, targetSRID)
 		}
-		geom, err := geosPolygon(g, feature.Polygon)
+		geom, err := geomp.PolygonFromGeoJSON(g, feature.Polygon)
 		if err != nil {
 			return nil, err
 		}
@@ -195,40 +212,57 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (*Limiter, er
 			return nil, err
 		}
 		for _, part := range parts {
-			g.IndexAdd(index, part)
+			g.IndexAdd(l.index, part)
+			l.parts = append(l.parts, indexedPart{geom: part})
 		}
 	}
 
-	var bufferedBbox geos.Bounds
-	var bufferedPrep *geos.PreparedGeom
 	if len(bufferedPolygons) > 0 {
 		union := g.UnionPolygons(bufferedPolygons)
+		bufferedPolygons = nil // UnionPolygons consumes its inputs
 		if union == nil {
 			return nil, errors.New("unable to union limitto polygons")
 		}
-		simplified := g.SimplifyPreserveTopology(union, 0.05)
-		if simplified == nil {
+		l.bufferedGeom = g.SimplifyPreserveTopology(union, 0.05)
+		g.Destroy(union)
+		if l.bufferedGeom == nil {
 			return nil, errors.New("unable to simplify limitto polygons")
 		}
-		g.Destroy(union)
-		bufferedBbox = simplified.Bounds()
-		bufferedPrep = g.Prepare(simplified)
-		// keep simplified around for prepared geometry
-		if bufferedPrep == nil {
+		l.bufferedBbox = l.bufferedGeom.Bounds()
+		l.bufferedPrep = g.Prepare(l.bufferedGeom)
+		if l.bufferedPrep == nil {
 			return nil, errors.New("unable to prepare limitto polygons")
 		}
 	}
-	var geomPrep *geos.PreparedGeom
-	union := g.UnionPolygons(polygons)
-	if union == nil {
+	l.geom = g.UnionPolygons(polygons)
+	polygons = nil
+	if l.geom == nil {
 		return nil, errors.New("unable to union limitto polygons")
 	}
-	geomPrep = g.Prepare(union)
-	if geomPrep == nil {
+	l.geomPrep = g.Prepare(l.geom)
+	if l.geomPrep == nil {
 		return nil, errors.New("unable to prepare limitto polygons")
 	}
+	return l, nil
+}
 
-	return &Limiter{index, union, geomPrep, &sync.Mutex{}, bufferedBbox, bufferedPrep, &sync.Mutex{}}, nil
+// Close releases the limiter after all readers and writers have stopped.
+func (l *Limiter) Close() {
+	g := geos.NewGeos()
+	defer g.Finish()
+	l.destroy(g)
+}
+
+func (l *Limiter) destroy(g *geos.Geos) {
+	g.PreparedDestroy(l.geomPrep)
+	g.PreparedDestroy(l.bufferedPrep)
+	g.Destroy(l.geom)
+	g.Destroy(l.bufferedGeom)
+	g.DestroyIndex(l.index)
+	for i := range l.parts {
+		g.Destroy(l.parts[i].geom)
+	}
+	l.parts = nil
 }
 
 func filterGeometryByType(g *geos.Geos, geom *geos.Geom, targetType string) []*geos.Geom {
@@ -286,14 +320,16 @@ func (l *Limiter) Clip(geom *geos.Geom) ([]*geos.Geom, error) {
 	l.geomPrepMu.Unlock()
 
 	// we have intersections, query index to get intersecting parts
-	hits := g.IndexQueryGeoms(l.index, geom)
+	hits := g.IndexQuery(l.index, geom)
 
 	geomType := g.Type(geom)
 
 	// too many intersecting parts, it probably faster to
 	// intersect with the original geometry
 	if len(hits) > 50 {
+		l.geomPrepMu.Lock()
 		newPart := g.Intersection(l.geom, geom)
+		l.geomPrepMu.Unlock()
 		if newPart == nil {
 			return nil, nil
 		}
@@ -304,7 +340,10 @@ func (l *Limiter) Clip(geom *geos.Geom) ([]*geos.Geom, error) {
 	var intersections []*geos.Geom
 	// intersect with each part...
 	for _, hit := range hits {
-		newPart := g.Intersection(hit.Geom, geom)
+		part := &l.parts[hit]
+		part.mu.Lock()
+		newPart := g.Intersection(part.geom, geom)
+		part.mu.Unlock()
 		if newPart == nil {
 			continue
 		}
@@ -411,68 +450,14 @@ func mergeGeometries(g *geos.Geos, geoms []*geos.Geom, geomType string) []*geos.
 		return union
 	} else if geomType == "Point" {
 		if len(geoms) >= 1 {
-			for _, p := range geoms {
-				g.DestroyLater(p)
-			}
+			g.DestroyAll(geoms[1:])
+			g.DestroyLater(geoms[0])
 			return geoms[0:1]
 		}
 		return nil
 	} else {
 		panic("unexpected geometry type" + geomType)
 	}
-}
-
-func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
-	coordSeq, err := g.CreateCoordSeq(uint32(len(ls)), 2)
-	if err != nil {
-		return nil, err
-	}
-
-	// coordSeq inherited by LinearRing, no destroy
-	for i, p := range ls {
-		err := coordSeq.SetXY(g, uint32(i), p.Long, p.Lat)
-		if err != nil {
-			return nil, err
-		}
-	}
-	ring, err := coordSeq.AsLinearRing(g)
-	if err != nil {
-		// coordSeq gets Destroy by GEOS
-		return nil, err
-	}
-
-	return ring, nil
-}
-
-func geosPolygon(g *geos.Geos, polygon geojson.Polygon) (*geos.Geom, error) {
-	if len(polygon) == 0 {
-		return nil, errors.New("empty polygon")
-	}
-
-	shell, err := geosRing(g, polygon[0])
-	if err != nil {
-		return nil, err
-	}
-
-	holes := make([]*geos.Geom, len(polygon)-1)
-
-	for i, ls := range polygon[1:] {
-		hole, err := geosRing(g, ls)
-		if err != nil {
-			return nil, err
-		}
-		holes[i] = hole
-	}
-
-	geom := g.Polygon(shell, holes)
-	if geom == nil {
-		g.Destroy(shell)
-		for _, hole := range holes {
-			g.Destroy(hole)
-		}
-		return nil, errors.New("unable to create polygon")
-	}
-	return geom, nil
 }
 
 func transformPolygon(p geojson.Polygon, targetSRID int) {

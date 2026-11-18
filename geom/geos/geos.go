@@ -25,6 +25,7 @@ func goLogString(msg *C.char) {
 	log.Print(C.GoString(msg))
 }
 
+// Geos owns a reentrant handle and its cached WKB writer. Use it from one goroutine at a time.
 type Geos struct {
 	v         C.GEOSContextHandle_t
 	srid      int
@@ -32,7 +33,9 @@ type Geos struct {
 }
 
 type Geom struct {
-	v *C.GEOSGeometry
+	v            *C.GEOSGeometry
+	parent       *Geom // borrowed component, kept alive with its owner
+	hasFinalizer bool
 }
 
 type CreateError string
@@ -54,42 +57,64 @@ func NewGeos() *Geos {
 
 func (g *Geos) Finish() {
 	if g.v != nil {
+		if g.wkbwriter != nil {
+			C.GEOSWKBWriter_destroy_r(g.v, g.wkbwriter)
+			g.wkbwriter = nil
+		}
 		C.finishGEOS_r(g.v)
 		g.v = nil
 	}
 }
 
 func init() {
-	/*
-		Init global GEOS handle for non _r calls.
-		In theory we need to always call the _r functions
-		with a thread/goroutine-local GEOS instance to get thread
-		safe behaviour. Some functions don't need a GEOS instance though
-		and we can make use of that e.g. to call GEOSGeom_destroy in
-		finalizer.
-	*/
+	// The context-free measurement methods use the global GEOS API.
 	C.initGEOS_debug()
 }
 
+// take transfers ownership to a GEOS constructor or destructor.
+func (geom *Geom) take() *C.GEOSGeometry {
+	if geom.parent != nil {
+		panic("cannot transfer a borrowed GEOS geometry")
+	}
+	if geom.hasFinalizer {
+		runtime.SetFinalizer(geom, nil)
+		geom.hasFinalizer = false
+	}
+	ptr := geom.v
+	geom.v = nil
+	return ptr
+}
+
 func (g *Geos) Destroy(geom *Geom) {
-	runtime.SetFinalizer(geom, nil)
-	if geom.v != nil {
-		C.GEOSGeom_destroy_r(g.v, geom.v)
-		geom.v = nil
-	} else {
-		log.Printf("double free?")
+	if geom != nil && geom.v != nil {
+		C.GEOSGeom_destroy_r(g.v, geom.take())
+	}
+}
+
+func (g *Geos) DestroyAll(geoms []*Geom) {
+	for _, geom := range geoms {
+		g.Destroy(geom)
 	}
 }
 
 func destroyGeom(geom *Geom) {
-	C.GEOSGeom_destroy(geom.v)
+	g := NewGeos()
+	C.GEOSGeom_destroy_r(g.v, geom.v)
+	g.Finish()
 }
 
 func (g *Geos) DestroyLater(geom *Geom) {
-	runtime.SetFinalizer(geom, destroyGeom)
+	if geom.parent != nil {
+		panic("cannot finalize a borrowed GEOS geometry")
+	}
+	if !geom.hasFinalizer {
+		runtime.SetFinalizer(geom, destroyGeom)
+		geom.hasFinalizer = true
+	}
 }
 
 func (g *Geos) Clone(geom *Geom) *Geom {
+	defer runtime.KeepAlive(geom)
 	if geom == nil || geom.v == nil {
 		return nil
 	}
@@ -98,7 +123,7 @@ func (g *Geos) Clone(geom *Geom) *Geom {
 	if result == nil {
 		return nil
 	}
-	return &Geom{result}
+	return &Geom{v: result}
 }
 
 func (g *Geos) SetHandleSrid(srid int) {
@@ -106,11 +131,13 @@ func (g *Geos) SetHandleSrid(srid int) {
 }
 
 func (g *Geos) NumGeoms(geom *Geom) int32 {
+	defer runtime.KeepAlive(geom)
 	count := int32(C.GEOSGetNumGeometries_r(g.v, geom.v))
 	return count
 }
 
 func (g *Geos) NumCoordinates(geom *Geom) int32 {
+	defer runtime.KeepAlive(geom)
 	count := int32(C.GEOSGetNumCoordinates_r(g.v, geom.v))
 	return count
 }
@@ -123,7 +150,7 @@ func (g *Geos) Geoms(geom *Geom) []*Geom {
 		if part == nil {
 			return nil
 		}
-		result = append(result, &Geom{part})
+		result = append(result, &Geom{v: part, parent: geom})
 	}
 	return result
 }
@@ -133,7 +160,7 @@ func (g *Geos) ExteriorRing(geom *Geom) *Geom {
 	if ring == nil {
 		return nil
 	}
-	return &Geom{ring}
+	return &Geom{v: ring, parent: geom}
 }
 
 func (g *Geos) BoundsPolygon(bounds Bounds) *Geom {
@@ -141,33 +168,22 @@ func (g *Geos) BoundsPolygon(bounds Bounds) *Geom {
 	if err != nil {
 		return nil
 	}
-	// coordSeq inherited by LineString, no destroy
-
-	if err := coordSeq.SetXY(g, 0, bounds.MinX, bounds.MinY); err != nil {
-		return nil
+	corners := [5][2]float64{
+		{bounds.MinX, bounds.MinY}, {bounds.MaxX, bounds.MinY},
+		{bounds.MaxX, bounds.MaxY}, {bounds.MinX, bounds.MaxY},
+		{bounds.MinX, bounds.MinY},
 	}
-	if err := coordSeq.SetXY(g, 1, bounds.MaxX, bounds.MinY); err != nil {
-		return nil
+	for i, xy := range corners {
+		if err := coordSeq.SetXY(g, uint32(i), xy[0], xy[1]); err != nil {
+			g.DestroyCoordSeq(coordSeq)
+			return nil
+		}
 	}
-	if err := coordSeq.SetXY(g, 2, bounds.MaxX, bounds.MaxY); err != nil {
-		return nil
-	}
-	if err := coordSeq.SetXY(g, 3, bounds.MinX, bounds.MaxY); err != nil {
-		return nil
-	}
-	if err := coordSeq.SetXY(g, 4, bounds.MinX, bounds.MinY); err != nil {
-		return nil
-	}
-
 	geom, err := coordSeq.AsLinearRing(g)
 	if err != nil {
 		return nil
 	}
-	// geom inherited by Polygon, no destroy
-
-	geom = g.Polygon(geom, nil)
-	return geom
-
+	return g.Polygon(geom, nil)
 }
 
 func (g *Geos) Point(x, y float64) *Geom {
@@ -175,8 +191,10 @@ func (g *Geos) Point(x, y float64) *Geom {
 	if err != nil {
 		return nil
 	}
-	// coordSeq inherited by LineString
-	coordSeq.SetXY(g, 0, x, y)
+	if err := coordSeq.SetXY(g, 0, x, y); err != nil {
+		g.DestroyCoordSeq(coordSeq)
+		return nil
+	}
 	geom, err := coordSeq.AsPoint(g)
 	if err != nil {
 		return nil
@@ -185,33 +203,20 @@ func (g *Geos) Point(x, y float64) *Geom {
 }
 
 func (g *Geos) Polygon(exterior *Geom, interiors []*Geom) *Geom {
-	if len(interiors) == 0 {
-		geom := C.GEOSGeom_createPolygon_r(g.v, exterior.v, nil, C.uint(0))
-		if geom == nil {
-			return nil
-		}
-		err := C.GEOSNormalize_r(g.v, geom)
-		if err != 0 {
-			C.GEOSGeom_destroy(geom)
-			return nil
-		}
-		return &Geom{geom}
-	}
-
 	interiorPtr := make([]*C.GEOSGeometry, len(interiors))
-	for i, geom := range interiors {
-		interiorPtr[i] = geom.v
+	for i, hole := range interiors {
+		interiorPtr[i] = hole.take()
 	}
-	geom := C.GEOSGeom_createPolygon_r(g.v, exterior.v, &interiorPtr[0], C.uint(len(interiors)))
+	geom := C.GEOSGeom_createPolygon_r(g.v, exterior.take(), unsafe.SliceData(interiorPtr), C.uint(len(interiors)))
 	if geom == nil {
 		return nil
 	}
 	err := C.GEOSNormalize_r(g.v, geom)
 	if err != 0 {
-		C.GEOSGeom_destroy(geom)
+		C.GEOSGeom_destroy_r(g.v, geom)
 		return nil
 	}
-	return &Geom{geom}
+	return &Geom{v: geom}
 }
 
 func (g *Geos) MultiPolygon(polygons []*Geom) *Geom {
@@ -220,13 +225,13 @@ func (g *Geos) MultiPolygon(polygons []*Geom) *Geom {
 	}
 	polygonPtr := make([]*C.GEOSGeometry, len(polygons))
 	for i, geom := range polygons {
-		polygonPtr[i] = geom.v
+		polygonPtr[i] = geom.take()
 	}
 	geom := C.GEOSGeom_createCollection_r(g.v, C.GEOS_MULTIPOLYGON, &polygonPtr[0], C.uint(len(polygons)))
 	if geom == nil {
 		return nil
 	}
-	return &Geom{geom}
+	return &Geom{v: geom}
 }
 func (g *Geos) MultiLineString(lines []*Geom) *Geom {
 	if len(lines) == 0 {
@@ -234,16 +239,17 @@ func (g *Geos) MultiLineString(lines []*Geom) *Geom {
 	}
 	linePtr := make([]*C.GEOSGeometry, len(lines))
 	for i, geom := range lines {
-		linePtr[i] = geom.v
+		linePtr[i] = geom.take()
 	}
 	geom := C.GEOSGeom_createCollection_r(g.v, C.GEOS_MULTILINESTRING, &linePtr[0], C.uint(len(lines)))
 	if geom == nil {
 		return nil
 	}
-	return &Geom{geom}
+	return &Geom{v: geom}
 }
 
 func (g *Geos) IsValid(geom *Geom) bool {
+	defer runtime.KeepAlive(geom)
 	if C.GEOSisValid_r(g.v, geom.v) == 1 {
 		return true
 	}
@@ -251,6 +257,7 @@ func (g *Geos) IsValid(geom *Geom) bool {
 }
 
 func (g *Geos) IsSimple(geom *Geom) bool {
+	defer runtime.KeepAlive(geom)
 	if C.GEOSisSimple_r(g.v, geom.v) == 1 {
 		return true
 	}
@@ -258,6 +265,7 @@ func (g *Geos) IsSimple(geom *Geom) bool {
 }
 
 func (g *Geos) IsEmpty(geom *Geom) bool {
+	defer runtime.KeepAlive(geom)
 	if C.GEOSisEmpty_r(g.v, geom.v) == 1 {
 		return true
 	}
@@ -265,19 +273,23 @@ func (g *Geos) IsEmpty(geom *Geom) bool {
 }
 
 func (g *Geos) Type(geom *Geom) string {
+	defer runtime.KeepAlive(geom)
 	geomType := C.GEOSGeomType_r(g.v, geom.v)
 	if geomType == nil {
 		return "Unknown"
 	}
-	defer C.free(unsafe.Pointer(geomType))
+	defer C.GEOSFree_r(g.v, unsafe.Pointer(geomType))
 	return C.GoString(geomType)
 }
 
 func (g *Geos) Equals(a, b *Geom) bool {
+	defer runtime.KeepAlive(a)
+	defer runtime.KeepAlive(b)
 	result := C.GEOSEquals_r(g.v, a.v, b.v)
 	return result == 1
 }
 
+// MakeValid returns the input or an owned replacement. On error the caller still owns the input.
 func (g *Geos) MakeValid(geom *Geom) (*Geom, error) {
 	if g.IsValid(geom) {
 		return geom, nil
@@ -292,6 +304,7 @@ func (g *Geos) MakeValid(geom *Geom) (*Geom, error) {
 }
 
 func (g *Geom) Area() float64 {
+	defer runtime.KeepAlive(g)
 	var area C.double
 	if ret := C.GEOSArea(g.v, &area); ret == 1 {
 		return float64(area)
@@ -300,6 +313,7 @@ func (g *Geom) Area() float64 {
 }
 
 func (g *Geom) Length() float64 {
+	defer runtime.KeepAlive(g)
 	var length C.double
 	if ret := C.GEOSLength(g.v, &length); ret == 1 {
 		return float64(length)
@@ -326,6 +340,7 @@ func MakeBounds(minx, miny, maxx, maxy float64) Bounds {
 var NilBounds = Bounds{1e20, 1e20, -1e20, -1e20}
 
 func (g *Geom) Bounds() Bounds {
+	defer runtime.KeepAlive(g)
 	geom := C.GEOSEnvelope(g.v)
 	if geom == nil {
 		return NilBounds

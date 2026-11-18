@@ -268,6 +268,7 @@ func TestClipper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer limiter.Close()
 
 	result, err := limiter.Clip(g.FromWkt("POINT(0 0)"))
 	if err != nil || result != nil {
@@ -310,6 +311,7 @@ func TestClipperWithBuffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer limiter.Close()
 	if limiter.IntersectsBuffer(g, 9.94, 53.53) != true {
 		t.Fatal()
 	}
@@ -379,6 +381,7 @@ func BenchmarkClipper(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	defer limiter.Close()
 
 	geom := g.FromWkt("LINESTRING(1106543 7082055, 1107105.2 7087540.0)")
 	for i := 0; i < b.N; i++ {
@@ -388,6 +391,35 @@ func BenchmarkClipper(b *testing.B) {
 		}
 		if len(result) != 2 {
 			b.Fatal()
+		}
+	}
+}
+
+func TestClipOwnership(t *testing.T) {
+	g := geos.NewGeos()
+	defer g.Finish()
+	limiter, err := NewFromGeoJSON("./clipping.geojson", 0.1, 3857)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer limiter.Close()
+	inside := g.Point(1106543, 7082055)
+	defer g.Destroy(inside)
+	parts, err := limiter.Clip(inside)
+	if err != nil || len(parts) != 1 || parts[0] != inside {
+		t.Fatal("contained point should be returned by reference", err)
+	}
+	line := g.FromWkt("LINESTRING(1106543 7082055, 1107105.2 7087540.0)")
+	defer g.Destroy(line)
+	parts, err = limiter.Clip(line)
+	if err != nil || len(parts) != 2 {
+		t.Fatal("expected two clipped lines", err)
+	}
+	defer g.DestroyAll(parts)
+	limiter.Close()
+	for _, part := range parts {
+		if part == line || g.Type(part) != "LineString" {
+			t.Fatal("clipped lines should remain independently owned")
 		}
 	}
 }

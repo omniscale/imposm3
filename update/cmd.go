@@ -90,6 +90,7 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 		if err != nil {
 			return errors.Wrapf(err, "reading limit to geometry")
 		}
+		defer geometryLimiter.Close()
 		logReadLimitTo()
 	}
 
@@ -117,6 +118,7 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 	if err != nil {
 		log.Fatalf("[fatal] reading tagmapping: %v", err)
 	}
+	defer tagmapping.Close()
 
 	dbConf := database.Config{
 		ConnectionParams: baseOpts.Connection,

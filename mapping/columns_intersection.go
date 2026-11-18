@@ -3,6 +3,7 @@ package mapping
 import (
 	"errors"
 	"os"
+	"runtime"
 	"sync"
 
 	osm "github.com/omniscale/go-osm"
@@ -13,176 +14,137 @@ import (
 	"github.com/omniscale/imposm3/proj"
 )
 
-type syncedPreparedGeom struct {
-	sync.Mutex
-	geom *geos.PreparedGeom
-}
-
 type feature struct {
+	mu         sync.Mutex // GEOS builds prepared indexes lazily
 	geom       *geos.Geom
+	prepared   *geos.PreparedGeom
 	properties map[string]string
 }
 
-func loadFeatures(field config.Column) (*geos.Index, []feature, []syncedPreparedGeom, error) {
-	_geojsonFileName, ok := field.Args["geojson"]
-	if !ok {
-		return nil, nil, nil, errors.New("missing geojson in args for geojson_feature_intersections")
+type featureSet struct {
+	index    *geos.Index
+	features []feature
+}
+
+func (s *featureSet) close() {
+	g := geos.NewGeos()
+	defer g.Finish()
+	g.DestroyIndex(s.index)
+	for i := range s.features {
+		f := &s.features[i]
+		g.PreparedDestroy(f.prepared)
+		g.Destroy(f.geom)
 	}
-	geojsonFileName, ok := _geojsonFileName.(string)
+	s.features = nil
+}
+
+func loadFeatures(field config.Column) (_ *featureSet, err error) {
+	filename, ok := field.Args["geojson"]
 	if !ok {
-		return nil, nil, nil, errors.New("geojson in args for geojson_feature_intersections not a string")
+		return nil, errors.New("missing geojson in args for geojson_feature_intersections")
+	}
+	path, ok := filename.(string)
+	if !ok {
+		return nil, errors.New("geojson in args for geojson_feature_intersections not a string")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	jsonFeatures, err := geojson.ParseGeoJSON(f)
+	if err != nil {
+		return nil, err
 	}
 
 	g := geos.NewGeos()
 	defer g.Finish()
-
-	idx := g.CreateIndex()
-
-	f, err := os.Open(geojsonFileName)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	defer f.Close()
-
-	jsonFeatures, err := geojson.ParseGeoJSON(f)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	preparedGeoms := make([]syncedPreparedGeom, len(jsonFeatures))
-
-	features := make([]feature, len(jsonFeatures))
-
-	for i, f := range jsonFeatures {
+	s := &featureSet{index: g.CreateIndex()}
+	defer func() {
+		if err != nil {
+			s.close()
+		}
+	}()
+	for _, f := range jsonFeatures {
 		// TODO make SRID configurable
 		transformPolygon(f.Polygon, 3857)
-		geom, err := geosPolygon(g, f.Polygon)
+		polygon, err := geom.PolygonFromGeoJSON(g, f.Polygon)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
-
-		g.IndexAdd(idx, geom)
-		preparedGeoms[i] = syncedPreparedGeom{geom: g.Prepare(geom)}
-		features[i] = feature{geom: geom, properties: f.Properties}
+		prepared := g.Prepare(polygon)
+		if prepared == nil {
+			g.Destroy(polygon)
+			return nil, errors.New("unable to prepare GeoJSON feature")
+		}
+		g.IndexAdd(s.index, polygon)
+		s.features = append(s.features, feature{geom: polygon, prepared: prepared, properties: f.Properties})
 	}
-	return idx, features, preparedGeoms, nil
+	return s, nil
 }
 
-func MakeIntersectsFeatureField(fieldName string, fieldType ColumnType, field config.Column) (MakeValue, error) {
-	idx, features, preparedGeoms, err := loadFeatures(field)
+type intersectionColumn struct {
+	set      *featureSet
+	property *string // nil selects the boolean intersection column
+	cleanup  runtime.Cleanup
+}
+
+func (c *intersectionColumn) value(_ string, _ *osm.Element, geom *geom.Geometry, _ Match) any {
+	defer runtime.KeepAlive(c)
+	s := c.set
+	if geom != nil && geom.Geom != nil {
+		g := geos.NewGeos()
+		defer g.Finish()
+		for _, i := range g.IndexQuery(s.index, geom.Geom) {
+			f := &s.features[i]
+			f.mu.Lock()
+			intersects := g.PreparedIntersects(f.prepared, geom.Geom)
+			f.mu.Unlock()
+			if intersects {
+				if c.property == nil {
+					return true
+				}
+				if value, ok := f.properties[*c.property]; ok {
+					return value
+				}
+			}
+		}
+	}
+	if c.property == nil {
+		return false
+	}
+	return nil
+}
+
+func newIntersectionColumn(t ColumnType, field config.Column, property *string) (MakeValue, error) {
+	set, err := loadFeatures(field)
 	if err != nil {
 		return nil, err
 	}
+	c := &intersectionColumn{set: set, property: property}
+	// Standalone factories return only a function. Mappings also offer
+	// deterministic release after the last writer has finished.
+	c.cleanup = runtime.AddCleanup(c, (*featureSet).close, set)
+	if t.owner != nil {
+		t.owner.intersectionColumns = append(t.owner.intersectionColumns, c)
+	}
+	return c.value, nil
+}
 
-	_propertyName, ok := field.Args["property"]
+func MakeIntersectsFeatureField(_ string, t ColumnType, field config.Column) (MakeValue, error) {
+	value, ok := field.Args["property"]
 	if !ok {
 		return nil, errors.New("missing property in args for geojson_intersects_feature")
 	}
-	propertyName, ok := _propertyName.(string)
+	property, ok := value.(string)
 	if !ok {
 		return nil, errors.New("property in args for geojson_intersects_feature not a string")
 	}
-
-	g := geos.NewGeos()
-
-	makeValue := func(val string, elem *osm.Element, geom *geom.Geometry, m Match) any {
-		indices := g.IndexQuery(idx, geom.Geom)
-
-		for _, idx := range indices {
-			preparedGeom := &preparedGeoms[idx]
-			preparedGeom.Lock()
-			if g.PreparedIntersects(preparedGeom.geom, geom.Geom) {
-				if v, ok := features[idx].properties[propertyName]; ok {
-					preparedGeom.Unlock()
-					return v
-				}
-			}
-			preparedGeom.Unlock()
-		}
-		return nil
-	}
-
-	return makeValue, nil
+	return newIntersectionColumn(t, field, &property)
 }
 
-func MakeIntersectsField(fieldName string, fieldType ColumnType, field config.Column) (MakeValue, error) {
-	idx, _, preparedGeoms, err := loadFeatures(field)
-	if err != nil {
-		return nil, err
-	}
-
-	g := geos.NewGeos()
-
-	makeValue := func(val string, elem *osm.Element, geom *geom.Geometry, m Match) any {
-		indices := g.IndexQuery(idx, geom.Geom)
-
-		for _, idx := range indices {
-			preparedGeom := &preparedGeoms[idx]
-			preparedGeom.Lock()
-			if g.PreparedIntersects(preparedGeom.geom, geom.Geom) {
-				preparedGeom.Unlock()
-				return true
-			}
-			preparedGeom.Unlock()
-		}
-		return false
-	}
-
-	return makeValue, nil
-}
-
-// TODO duplicate of imposm3/geom/limit
-func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
-	coordSeq, err := g.CreateCoordSeq(uint32(len(ls)), 2)
-	if err != nil {
-		return nil, err
-	}
-
-	// coordSeq inherited by LinearRing, no destroy
-	for i, p := range ls {
-		err := coordSeq.SetXY(g, uint32(i), p.Long, p.Lat)
-		if err != nil {
-			return nil, err
-		}
-	}
-	ring, err := coordSeq.AsLinearRing(g)
-	if err != nil {
-		// coordSeq gets Destroy by GEOS
-		return nil, err
-	}
-
-	return ring, nil
-}
-
-// TODO duplicate of imposm3/geom/limit
-func geosPolygon(g *geos.Geos, polygon geojson.Polygon) (*geos.Geom, error) {
-	if len(polygon) == 0 {
-		return nil, errors.New("empty polygon")
-	}
-
-	shell, err := geosRing(g, polygon[0])
-	if err != nil {
-		return nil, err
-	}
-
-	holes := make([]*geos.Geom, len(polygon)-1)
-
-	for i, ls := range polygon[1:] {
-		hole, err := geosRing(g, ls)
-		if err != nil {
-			return nil, err
-		}
-		holes[i] = hole
-	}
-
-	geom := g.Polygon(shell, holes)
-	if geom == nil {
-		g.Destroy(shell)
-		for _, hole := range holes {
-			g.Destroy(hole)
-		}
-		return nil, errors.New("unable to create polygon")
-	}
-	return geom, nil
+func MakeIntersectsField(_ string, t ColumnType, field config.Column) (MakeValue, error) {
+	return newIntersectionColumn(t, field, nil)
 }
 
 // TODO duplicate of imposm3/geom/limit

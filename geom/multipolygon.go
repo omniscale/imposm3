@@ -38,6 +38,7 @@ func (prep *PreparedRelation) Build() (Geometry, error) {
 
 	wkb := g.AsEwkbHex(geom)
 	if wkb == nil {
+		g.Destroy(geom)
 		return Geometry{}, errors.New("unable to create WKB for relation")
 	}
 	return Geometry{Geom: geom, Wkb: wkb}, nil
@@ -125,7 +126,8 @@ func (r sortableRingsDesc) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
 
 // buildRelGeometry builds the geometry of rel by creating a multipolygon of all rings.
 // rings need to be sorted by area (large to small).
-func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (*geos.Geom, error) {
+func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (_ *geos.Geom, err error) {
+	defer destroyRings(g, rings)
 	totalRings := len(rings)
 	shells := map[*ring]bool{rings[0]: true}
 	for i := range totalRings {
@@ -162,19 +164,28 @@ func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (*geos.Geo
 	}
 
 	var polygons []*geos.Geom
+	defer func() {
+		if err != nil {
+			g.DestroyAll(polygons)
+		}
+	}()
 	for shell := range shells {
 		var interiors []*geos.Geom
 		for hole := range shell.holes {
 			ring := g.Clone(g.ExteriorRing(hole.geom))
 			g.Destroy(hole.geom)
+			hole.geom = nil
 			if ring == nil {
+				g.DestroyAll(interiors)
 				return nil, errors.New("unable to get exterior ring")
 			}
 			interiors = append(interiors, ring)
 		}
 		exterior := g.Clone(g.ExteriorRing(shell.geom))
 		g.Destroy(shell.geom)
+		shell.geom = nil
 		if exterior == nil {
+			g.DestroyAll(interiors)
 			return nil, errors.New("unable to get exterior ring")
 		}
 		polygon := g.Polygon(exterior, interiors)
@@ -193,11 +204,13 @@ func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (*geos.Geo
 			return nil, errors.New("unable to build mulipolygon")
 		}
 	}
-	var err error
-	result, err = g.MakeValid(result)
+	polygons = nil // ownership has moved into result
+	valid, err := g.MakeValid(result)
 	if err != nil {
+		g.Destroy(result)
 		return nil, err
 	}
+	result = valid
 
 	g.DestroyLater(result)
 

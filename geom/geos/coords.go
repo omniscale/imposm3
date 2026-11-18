@@ -31,26 +31,29 @@ func (g *CoordSeq) SetXY(handle *Geos, i uint32, x, y float64) error {
 
 func (g *CoordSeq) AsPoint(handle *Geos) (*Geom, error) {
 	geom := C.GEOSGeom_createPoint_r(handle.v, g.v)
+	g.v = nil // consumed by GEOS, including on failure
 	if geom == nil {
 		return nil, CreateError("unable to create Point")
 	}
-	return &Geom{geom}, nil
+	return &Geom{v: geom}, nil
 }
 
 func (g *CoordSeq) AsLineString(handle *Geos) (*Geom, error) {
 	geom := C.GEOSGeom_createLineString_r(handle.v, g.v)
+	g.v = nil // consumed by GEOS, including on failure
 	if geom == nil {
 		return nil, CreateError("unable to create LineString")
 	}
-	return &Geom{geom}, nil
+	return &Geom{v: geom}, nil
 }
 
 func (g *CoordSeq) AsLinearRing(handle *Geos) (*Geom, error) {
 	ring := C.GEOSGeom_createLinearRing_r(handle.v, g.v)
+	g.v = nil // consumed by GEOS, including on failure
 	if ring == nil {
 		return nil, CreateError("unable to create LinearRing")
 	}
-	return &Geom{ring}, nil
+	return &Geom{v: ring}, nil
 }
 
 func (g *Geos) DestroyCoordSeq(coordSeq *CoordSeq) {

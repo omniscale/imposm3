@@ -44,6 +44,7 @@ func Import(importOpts config.Import) {
 		if err != nil {
 			log.Fatal(err)
 		}
+		defer geometryLimiter.Close()
 		step()
 	}
 
@@ -51,6 +52,7 @@ func Import(importOpts config.Import) {
 	if err != nil {
 		log.Fatal("[error] reading mapping file: ", err)
 	}
+	defer tagmapping.Close()
 
 	var db database.DB
 

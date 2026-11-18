@@ -18,28 +18,28 @@ var AvailableColumnTypes map[string]ColumnType
 
 func init() {
 	AvailableColumnTypes = map[string]ColumnType{
-		"bool":                 {"bool", "bool", Bool, nil, nil, false},
-		"boolint":              {"boolint", "int8", BoolInt, nil, nil, false},
-		"id":                   {"id", "int64", ID, nil, nil, false},
-		"string":               {"string", "string", String, nil, nil, false},
-		"direction":            {"direction", "int8", Direction, nil, nil, false},
-		"integer":              {"integer", "int32", Integer, nil, nil, false},
-		"mapping_key":          {"mapping_key", "string", KeyName, nil, nil, false},
-		"mapping_value":        {"mapping_value", "string", ValueName, nil, nil, false},
-		"member_id":            {"member_id", "int64", nil, nil, RelationMemberID, true},
-		"member_role":          {"member_role", "string", nil, nil, RelationMemberRole, true},
-		"member_type":          {"member_type", "int8", nil, nil, RelationMemberType, true},
-		"member_index":         {"member_index", "int32", nil, nil, RelationMemberIndex, true},
-		"geometry":             {"geometry", "geometry", Geometry, nil, nil, false},
-		"validated_geometry":   {"validated_geometry", "validated_geometry", Geometry, nil, nil, false},
-		"hstore_tags":          {"hstore_tags", "hstore_string", nil, MakeHStoreString, nil, false},
-		"wayzorder":            {"wayzorder", "int32", nil, MakeWayZOrder, nil, false},
-		"pseudoarea":           {"pseudoarea", "float32", nil, MakePseudoArea, nil, false},
-		"area":                 {"area", "float32", Area, nil, nil, false},
-		"webmerc_area":         {"webmerc_area", "float32", WebmercArea, nil, nil, false},
-		"zorder":               {"zorder", "int32", nil, MakeZOrder, nil, false},
-		"enumerate":            {"enumerate", "int32", nil, MakeEnumerate, nil, false},
-		"string_suffixreplace": {"string_suffixreplace", "string", nil, MakeSuffixReplace, nil, false},
+		"bool":                 {"bool", "bool", Bool, nil, nil, false, nil},
+		"boolint":              {"boolint", "int8", BoolInt, nil, nil, false, nil},
+		"id":                   {"id", "int64", ID, nil, nil, false, nil},
+		"string":               {"string", "string", String, nil, nil, false, nil},
+		"direction":            {"direction", "int8", Direction, nil, nil, false, nil},
+		"integer":              {"integer", "int32", Integer, nil, nil, false, nil},
+		"mapping_key":          {"mapping_key", "string", KeyName, nil, nil, false, nil},
+		"mapping_value":        {"mapping_value", "string", ValueName, nil, nil, false, nil},
+		"member_id":            {"member_id", "int64", nil, nil, RelationMemberID, true, nil},
+		"member_role":          {"member_role", "string", nil, nil, RelationMemberRole, true, nil},
+		"member_type":          {"member_type", "int8", nil, nil, RelationMemberType, true, nil},
+		"member_index":         {"member_index", "int32", nil, nil, RelationMemberIndex, true, nil},
+		"geometry":             {"geometry", "geometry", Geometry, nil, nil, false, nil},
+		"validated_geometry":   {"validated_geometry", "validated_geometry", Geometry, nil, nil, false, nil},
+		"hstore_tags":          {"hstore_tags", "hstore_string", nil, MakeHStoreString, nil, false, nil},
+		"wayzorder":            {"wayzorder", "int32", nil, MakeWayZOrder, nil, false, nil},
+		"pseudoarea":           {"pseudoarea", "float32", nil, MakePseudoArea, nil, false, nil},
+		"area":                 {"area", "float32", Area, nil, nil, false, nil},
+		"webmerc_area":         {"webmerc_area", "float32", WebmercArea, nil, nil, false, nil},
+		"zorder":               {"zorder", "int32", nil, MakeZOrder, nil, false, nil},
+		"enumerate":            {"enumerate", "int32", nil, MakeEnumerate, nil, false, nil},
+		"string_suffixreplace": {"string_suffixreplace", "string", nil, MakeSuffixReplace, nil, false, nil},
 
 		"categorize_int":             {Name: "categorize_int", GoType: "int32", MakeFunc: MakeCategorizeInt},
 		"geojson_intersects":         {Name: "geojson_intersects", GoType: "bool", MakeFunc: MakeIntersectsField},
@@ -62,6 +62,7 @@ type ColumnType struct {
 	MakeFunc   MakeMakeValue
 	MemberFunc MakeMemberValue
 	FromMember bool
+	owner      *Mapping // construction only, for columns with native resources
 }
 
 func Bool(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {

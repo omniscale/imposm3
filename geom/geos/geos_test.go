@@ -6,8 +6,18 @@ import (
 	"testing"
 )
 
-func TestFoo(t *testing.T) {
-	_ = NewGeos()
+func TestFinishReleasesWriter(t *testing.T) {
+	g := NewGeos()
+	point := g.Point(1, 2)
+	if len(g.AsEwkbHex(point)) == 0 {
+		t.Fatal("unable to serialize point")
+	}
+	g.Destroy(point)
+	g.Finish()
+	if g.wkbwriter != nil || g.v != nil {
+		t.Fatal("finished context retains its WKB writer or handle")
+	}
+	g.Finish()
 }
 
 func BenchmarkWKB(b *testing.B) {
@@ -86,4 +96,67 @@ func BenchmarkIndexQuery(b *testing.B) {
 	// 	b.Fatal(geoms)
 	// }
 
+}
+
+func TestGeometryAfterCreatorFinishes(t *testing.T) {
+	creator := NewGeos()
+	polygon := creator.FromWkt("POLYGON((0 0, 2 0, 2 2, 0 0))")
+	creator.Finish()
+
+	worker := NewGeos()
+	defer worker.Finish()
+	defer worker.Destroy(polygon)
+	if polygon == nil {
+		t.Fatal("unable to create polygon")
+	}
+	prepared := worker.Prepare(polygon)
+	if prepared == nil {
+		t.Fatal("unable to prepare polygon")
+	}
+	defer worker.PreparedDestroy(prepared)
+	point := worker.Point(1, 0.5)
+	defer worker.Destroy(point)
+	if !worker.PreparedContains(prepared, point) {
+		t.Fatal("prepared polygon did not contain the point")
+	}
+}
+
+func BenchmarkContextLifetime(b *testing.B) {
+	b.Run("NewFinish", func(b *testing.B) {
+		for b.Loop() {
+			NewGeos().Finish()
+		}
+	})
+	for _, fresh := range []bool{false, true} {
+		for _, serialize := range []bool{false, true} {
+			name := "Reuse"
+			if fresh {
+				name = "Fresh"
+			}
+			name += "/Point"
+			if serialize {
+				name += "EWKB"
+			}
+			b.Run(name, func(b *testing.B) {
+				g := NewGeos()
+				defer g.Finish()
+				g.SetHandleSrid(3857)
+				for b.Loop() {
+					handle := g
+					if fresh {
+						handle = NewGeos()
+						handle.SetHandleSrid(3857)
+					}
+					p := handle.Point(1, 2)
+					if serialize && len(handle.AsEwkbHex(p)) == 0 {
+						b.Fatal("missing EWKB")
+					}
+					handle.Destroy(p)
+					if fresh {
+						handle.Finish()
+					}
+				}
+			})
+		}
+	}
 }
