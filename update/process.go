@@ -109,6 +109,7 @@ func importDiffFile(
 	step := log.Step("Parsing changes, updating cache and removing elements")
 
 	g := geos.NewGeos()
+	defer g.Finish()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel() // make sure parser is stopped if we return early with an error
