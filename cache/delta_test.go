@@ -73,7 +73,7 @@ func checkReadWriteDeltaCoords(t *testing.T, withLinearImport bool) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir)
+	cache, err := newDeltaCoordsCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -159,7 +159,7 @@ func TestSingleUpdate(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir)
+	cache, err := newDeltaCoordsCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -191,7 +191,7 @@ func BenchmarkWriteDeltaCoords(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir)
+	cache, err := newDeltaCoordsCache(cacheDir, true)
 	if err != nil {
 		b.Fatal()
 	}
@@ -219,7 +219,7 @@ func BenchmarkReadDeltaCoords(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir)
+	cache, err := newDeltaCoordsCache(cacheDir, true)
 	if err != nil {
 		b.Fatal()
 	}

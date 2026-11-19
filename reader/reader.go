@@ -57,6 +57,17 @@ func ReadPbf(
 	tagmapping *mapping.Mapping,
 	limiter *limit.Limiter,
 ) error {
+	return ReadPbfWithCache(filename, func() (*osmcache.OSMCache, error) { return cache, nil }, progress, tagmapping, limiter)
+}
+
+// ReadPbfWithCache opens the destination cache only after validating the PBF header.
+func ReadPbfWithCache(
+	filename string,
+	openCache func() (*osmcache.OSMCache, error),
+	progress *stats.Statistics,
+	tagmapping *mapping.Mapping,
+	limiter *limit.Limiter,
+) error {
 	nodes := make(chan []osm.Node, 4)
 	coords := make(chan []osm.Node, 4)
 	ways := make(chan []osm.Way, 4)
@@ -106,9 +117,13 @@ func ReadPbf(
 	parser := pbf.New(f, config)
 	header, err := parser.Header()
 	if err != nil {
-		return errors.Wrap(err, "parsing PBF header")
+		return errors.Wrapf(err, "parsing PBF header in %q", filename)
 	}
 
+	cache, err := openCache()
+	if err != nil {
+		return err
+	}
 	if header.Time.Unix() != 0 {
 		log.Printf("[info] reading %s with data till %v", filename, header.Time.Local())
 	}

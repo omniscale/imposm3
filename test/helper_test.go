@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -17,6 +18,25 @@ import (
 	"github.com/omniscale/imposm3/log"
 	"github.com/omniscale/imposm3/update"
 )
+
+func TestMain(m *testing.M) {
+	// Run commands that can call log.Fatal in a child process.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "import":
+			import_.Import(config.ParseImport(os.Args[2:]))
+			return
+		case "diff":
+			opts, files := config.ParseDiffImport(os.Args[2:])
+			update.Diff(opts, files)
+			return
+		case "run":
+			update.Run(config.ParseRunImport(os.Args[2:]))
+			return
+		}
+	}
+	os.Exit(m.Run())
+}
 
 type importConfig struct {
 	connection      string
@@ -109,7 +129,7 @@ func (ts *importTestSuite) revertDeployOsm(t *testing.T) {
 
 func (ts *importTestSuite) cache(t *testing.T) *cache.OSMCache {
 	c := cache.NewOSMCache(ts.config.cacheDir)
-	if err := c.Open(); err != nil {
+	if err := c.OpenExisting(); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -117,7 +137,7 @@ func (ts *importTestSuite) cache(t *testing.T) *cache.OSMCache {
 
 func (ts *importTestSuite) diffCache(t *testing.T) *cache.DiffCache {
 	c := cache.NewDiffCache(ts.config.cacheDir)
-	if err := c.Open(); err != nil {
+	if err := c.OpenExisting(); err != nil {
 		t.Fatal(err)
 	}
 	return c

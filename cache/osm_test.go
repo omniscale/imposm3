@@ -1,18 +1,75 @@
 package cache
 
 import (
+	"errors"
 	"math/rand"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	osm "github.com/omniscale/go-osm"
 )
 
+func TestOpenExistingCache(t *testing.T) {
+	dir := t.TempDir()
+	osmCache := NewOSMCache(dir)
+	diffCache := NewDiffCache(dir)
+	for _, c := range []struct {
+		stores       []string
+		open         func() error
+		openExisting func() error
+		close        func()
+	}{
+		{[]string{"coords", "nodes", "ways", "relations"}, osmCache.Open, osmCache.OpenExisting, osmCache.Close},
+		{[]string{"coords_index", "coords_rel_index", "ways_index"}, diffCache.Open, diffCache.OpenExisting, diffCache.Close},
+	} {
+		if err := c.open(); err != nil {
+			t.Fatal(err)
+		}
+		c.close()
+		for _, store := range c.stores {
+			t.Run(store, func(t *testing.T) {
+				path := filepath.Join(dir, store)
+				if err := os.Rename(path, path+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.openExisting(); !errors.Is(err, os.ErrNotExist) || !strings.HasPrefix(err.Error(), "missing cache "+path+":") {
+					t.Fatalf("opening cache without %s: %v", store, err)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("missing store recreated: stat %s: %v", path, err)
+				}
+				// A directory with a CURRENT file can still be an unreadable database.
+				if err := os.Mkdir(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(path, "CURRENT"), []byte("MANIFEST-missing\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.openExisting(); err == nil || !strings.Contains(err.Error(), path) {
+					t.Fatalf("opening corrupt store %s: %v", store, err)
+				}
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".saved", path); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.openExisting(); err != nil {
+					t.Fatalf("reopening restored cache: %v", err)
+				}
+				c.close()
+			})
+		}
+	}
+}
+
 func TestCreateCache(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newNodesCache(cacheDir)
+	cache, err := newNodesCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -27,7 +84,7 @@ func TestReadWriteNode(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newNodesCache(cacheDir)
+	cache, err := newNodesCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -39,7 +96,7 @@ func TestReadWriteNode(t *testing.T) {
 	cache.PutNode(node)
 	cache.Close()
 
-	cache, err = newNodesCache(cacheDir)
+	cache, err = newNodesCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -61,7 +118,7 @@ func TestReadWriteWay(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir)
+	cache, err := newWaysCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -74,7 +131,7 @@ func TestReadWriteWay(t *testing.T) {
 	cache.PutWay(way)
 	cache.Close()
 
-	cache, err = newWaysCache(cacheDir)
+	cache, err = newWaysCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -96,7 +153,7 @@ func TestReadMissingWay(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir)
+	cache, err := newWaysCache(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -114,7 +171,7 @@ func BenchmarkWriteWay(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir)
+	cache, err := newWaysCache(cacheDir, true)
 	if err != nil {
 		b.Fatal()
 	}
@@ -136,7 +193,7 @@ func BenchmarkReadWay(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir)
+	cache, err := newWaysCache(cacheDir, true)
 	if err != nil {
 		b.Fatal()
 	}

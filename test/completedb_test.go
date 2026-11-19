@@ -1,11 +1,16 @@
 package test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/cache"
@@ -53,6 +58,58 @@ func TestComplete(t *testing.T) {
 		ts.importOsm(t)
 		if ts.tableExists(t, ts.dbschemaImport(), "osm_roads") != true {
 			t.Fatalf("table osm_roads does not exists in schema %s", ts.dbschemaImport())
+		}
+	})
+
+	t.Run("IncompleteCache", func(t *testing.T) {
+		diffDir := t.TempDir()
+		state := "timestamp=2024-01-01T00\\:00\\:00Z\nsequenceNumber=1\nreplicationUrl=http://127.0.0.1:1/\n"
+		if err := os.WriteFile(filepath.Join(diffDir, "last.state.txt"), []byte(state), 0644); err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			command string
+			store   string
+			args    []string
+		}{
+			{"import", "relations", []string{"-write", "-diff", "-dbschema-import", ts.dbschemaImport()}},
+			{"diff", "coords_rel_index", []string{"build/complete_db.osc.gz"}},
+			{"run", "ways_index", nil},
+		} {
+			t.Run(test.command, func(t *testing.T) {
+				path := filepath.Join(ts.dir, test.store)
+				saved := filepath.Join(t.TempDir(), test.store)
+				if err := os.Rename(path, saved); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := os.Rename(saved, path); err != nil {
+						t.Error(err)
+					}
+				}()
+				args := []string{test.command, "-cachedir", ts.dir, "-diffdir", diffDir,
+					"-mapping", ts.config.mappingFileName, "-connection", ts.config.connection,
+					"-dbschema-production", ts.dbschemaProduction()}
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				out, err := exec.CommandContext(ctx, os.Args[0], append(args, test.args...)...).CombinedOutput()
+				if err == nil || !strings.Contains(string(out), "missing cache "+path+":") {
+					t.Fatalf("expected error opening %s, got %v\n%s", path, err, out)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("missing store recreated: stat %s: %v", path, err)
+				}
+			})
+		}
+		var roadType string
+		row := ts.db.QueryRow("SELECT type FROM " + ts.dbschemaImport() + ".osm_roads WHERE osm_id = 20001")
+		if err := row.Scan(&roadType); err != nil || roadType != "residential" {
+			t.Fatalf("reading road after failed write: type %q, err %v", roadType, err)
+		}
+		index := ts.diffCache(t)
+		defer index.Close()
+		if refs := index.Coords.Get(20001); len(refs) != 1 || refs[0] != 20001 {
+			t.Fatalf("reading way references after failed write: %v", refs)
 		}
 	})
 

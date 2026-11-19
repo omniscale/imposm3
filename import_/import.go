@@ -4,6 +4,7 @@ Package import_ provides the import sub command initial imports.
 package import_
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -76,53 +77,21 @@ func Import(importOpts config.Import) {
 
 	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
 
-	if importOpts.Read != "" && osmCache.Exists() {
-		if importOpts.Overwritecache {
-			log.Printf("[info] removing existing cache %s", baseOpts.CacheDir)
-			err := osmCache.Remove()
-			if err != nil {
-				log.Fatal("unable to remove cache:", err)
-			}
-		} else if !importOpts.Appendcache {
-			log.Fatal("cache already exists use -appendcache or -overwritecache")
-		}
-	}
-
 	step := log.Step("Imposm")
 
 	var elementCounts *stats.ElementCounts
 
 	if importOpts.Read != "" {
 		step := log.Step("Reading OSM data")
-		err = osmCache.Open()
-		if err != nil {
-			log.Fatal("[error] opening cache files: ", err)
-		}
-		progress := stats.NewStatsReporter()
-
-		if !importOpts.Appendcache {
-			// enable optimization if we don't append to existing cache
-			osmCache.Coords.SetLinearImport(true)
-		}
-
 		readLimiter := geometryLimiter
 		if baseOpts.LimitToCacheBuffer == 0.0 {
 			readLimiter = nil
 		}
 
-		err := reader.ReadPbf(importOpts.Read,
-			osmCache,
-			progress,
-			tagmapping,
-			readLimiter,
-		)
+		elementCounts, err = readPbf(importOpts, osmCache, tagmapping, readLimiter)
 		if err != nil {
 			log.Fatal(err)
 		}
-
-		osmCache.Coords.SetLinearImport(false)
-		elementCounts = progress.Stop()
-		osmCache.Close()
 		step()
 		if importOpts.Diff {
 			diffstate, err := estimateFromPBF(importOpts.Read, baseOpts.DiffStateBefore, baseOpts.ReplicationURL, baseOpts.ReplicationInterval)
@@ -141,6 +110,9 @@ func Import(importOpts config.Import) {
 	if importOpts.Write {
 		importFinished := log.Step("Importing OSM data")
 		writeFinished := log.Step("Writing OSM data")
+		if err := osmCache.OpenExisting(); err != nil {
+			log.Fatal("[error] opening OSM cache: ", err)
+		}
 		progress := stats.NewStatsReporterWithEstimate(elementCounts)
 
 		err = db.Init()
@@ -169,10 +141,6 @@ func Import(importOpts config.Import) {
 			}
 		}
 
-		err = osmCache.Open()
-		if err != nil {
-			log.Fatal(err)
-		}
 		if diffCache != nil {
 			diffCache.Coords.SetLinearImport(true)
 			diffCache.Ways.SetLinearImport(true)
@@ -307,4 +275,33 @@ func Import(importOpts config.Import) {
 
 	step()
 
+}
+
+func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.Mapping, limiter *limit.Limiter) (*stats.ElementCounts, error) {
+	exists := osmCache.Exists()
+	if exists && !opts.Overwritecache && !opts.Appendcache {
+		return nil, fmt.Errorf("cache already exists use -appendcache or -overwritecache")
+	}
+	openCache := func() (*cache.OSMCache, error) {
+		if exists && opts.Overwritecache {
+			log.Printf("[info] removing existing cache %s", opts.Base.CacheDir)
+			if err := osmCache.Remove(); err != nil {
+				return nil, fmt.Errorf("removing cache: %w", err)
+			}
+		}
+		if err := osmCache.Open(); err != nil {
+			return nil, fmt.Errorf("opening cache files: %w", err)
+		}
+		osmCache.Coords.SetLinearImport(!opts.Appendcache)
+		return osmCache, nil
+	}
+	progress := stats.NewStatsReporter()
+	if err := reader.ReadPbfWithCache(opts.Read, openCache, progress, tagmapping, limiter); err != nil {
+		progress.Stop()
+		return nil, err
+	}
+	osmCache.Coords.SetLinearImport(false)
+	counts := progress.Stop()
+	osmCache.Close()
+	return counts, nil
 }

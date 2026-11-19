@@ -83,10 +83,10 @@ type DeltaCoordsCache struct {
 	readOnly     bool
 }
 
-func newDeltaCoordsCache(path string) (*DeltaCoordsCache, error) {
+func newDeltaCoordsCache(path string, createIfMissing bool) (*DeltaCoordsCache, error) {
 	coordsCache := DeltaCoordsCache{}
 	coordsCache.options = &globalCacheOptions.Coords.cacheOptions
-	err := coordsCache.open(path)
+	err := coordsCache.open(path, createIfMissing)
 	if err != nil {
 		return nil, err
 	}

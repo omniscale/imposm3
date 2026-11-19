@@ -95,13 +95,13 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 	}
 
 	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
-	if err := osmCache.Open(); err != nil {
+	if err := osmCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening OSM cache")
 	}
 	defer osmCache.Close()
 
 	diffCache := cache.NewDiffCache(baseOpts.CacheDir)
-	if err := diffCache.Open(); err != nil {
+	if err := diffCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening diff cache")
 	}
 	defer diffCache.Close()

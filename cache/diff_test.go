@@ -16,7 +16,7 @@ func TestDiffCache(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newCoordsRefIndex(cacheDir)
+	cache, err := newCoordsRefIndex(cacheDir, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -52,7 +52,7 @@ func TestDiffCache(t *testing.T) {
 }
 
 func TestConcurrentRefAdds(t *testing.T) {
-	index, err := newCoordsRefIndex(t.TempDir())
+	index, err := newCoordsRefIndex(t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestWriteDiff(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex)
+	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, true)
 	if err != nil {
 		t.Fatal()
 	}
@@ -190,7 +190,7 @@ func BenchmarkWriteDiff(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex)
+	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, true)
 	if err != nil {
 		b.Fatal()
 	}
@@ -209,7 +209,7 @@ func BenchmarkWriteDiff(b *testing.B) {
 }
 
 func BenchmarkAddFromWayExistingRefs(b *testing.B) {
-	index, err := newCoordsRefIndex(b.TempDir())
+	index, err := newCoordsRefIndex(b.TempDir(), true)
 	if err != nil {
 		b.Fatal(err)
 	}

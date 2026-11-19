@@ -3,6 +3,7 @@ package cache
 import (
 	bin "encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -50,25 +51,34 @@ func NewOSMCache(dir string) *OSMCache {
 }
 
 func (c *OSMCache) Open() error {
-	err := os.MkdirAll(c.dir, 0755)
+	if err := os.MkdirAll(c.dir, 0755); err != nil {
+		return err
+	}
+	return c.open(true)
+}
+
+// OpenExisting opens all four OSM stores without creating missing databases.
+func (c *OSMCache) OpenExisting() error {
+	return c.open(false)
+}
+
+func (c *OSMCache) open(createIfMissing bool) error {
+	var err error
+	c.Coords, err = newDeltaCoordsCache(filepath.Join(c.dir, "coords"), createIfMissing)
 	if err != nil {
 		return err
 	}
-	c.Coords, err = newDeltaCoordsCache(filepath.Join(c.dir, "coords"))
-	if err != nil {
-		return err
-	}
-	c.Nodes, err = newNodesCache(filepath.Join(c.dir, "nodes"))
+	c.Nodes, err = newNodesCache(filepath.Join(c.dir, "nodes"), createIfMissing)
 	if err != nil {
 		c.Close()
 		return err
 	}
-	c.Ways, err = newWaysCache(filepath.Join(c.dir, "ways"))
+	c.Ways, err = newWaysCache(filepath.Join(c.dir, "ways"), createIfMissing)
 	if err != nil {
 		c.Close()
 		return err
 	}
-	c.Relations, err = newRelationsCache(filepath.Join(c.dir, "relations"))
+	c.Relations, err = newRelationsCache(filepath.Join(c.dir, "relations"), createIfMissing)
 	if err != nil {
 		c.Close()
 		return err
@@ -157,9 +167,19 @@ type cache struct {
 	ro      *levigo.ReadOptions
 }
 
-func (c *cache) open(path string) error {
+func (c *cache) open(path string, createIfMissing bool) error {
+	if !createIfMissing {
+		// Even with creation disabled LevelDB can create the directory and lock file.
+		if _, err := os.Stat(filepath.Join(path, "CURRENT")); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("missing cache %s: %w", path, err)
+			}
+			return err
+		}
+	}
 	opts := levigo.NewOptions()
-	opts.SetCreateIfMissing(true)
+	defer opts.Close()
+	opts.SetCreateIfMissing(createIfMissing)
 	if c.options.CacheSizeM > 0 {
 		c.cache = levigo.NewLRUCache(c.options.CacheSizeM * 1024 * 1024)
 		opts.SetCache(c.cache)
@@ -184,7 +204,8 @@ func (c *cache) open(path string) error {
 
 	db, err := levigo.Open(path, opts)
 	if err != nil {
-		return err
+		c.Close()
+		return &os.PathError{Op: "open LevelDB", Path: path, Err: err}
 	}
 	c.db = db
 	c.wo = levigo.NewWriteOptions()

@@ -10,10 +10,10 @@ type NodesCache struct {
 	cache
 }
 
-func newNodesCache(path string) (*NodesCache, error) {
+func newNodesCache(path string, createIfMissing bool) (*NodesCache, error) {
 	cache := NodesCache{}
 	cache.options = &globalCacheOptions.Nodes
-	err := cache.open(path)
+	err := cache.open(path, createIfMissing)
 	if err != nil {
 		return nil, err
 	}

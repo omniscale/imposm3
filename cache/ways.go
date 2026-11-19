@@ -10,10 +10,10 @@ type WaysCache struct {
 	cache
 }
 
-func newWaysCache(path string) (*WaysCache, error) {
+func newWaysCache(path string, createIfMissing bool) (*WaysCache, error) {
 	cache := WaysCache{}
 	cache.options = &globalCacheOptions.Ways
-	err := cache.open(path)
+	err := cache.open(path, createIfMissing)
 	if err != nil {
 		return nil, err
 	}
