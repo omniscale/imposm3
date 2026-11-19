@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	pq "github.com/lib/pq"
 	osm "github.com/omniscale/go-osm"
@@ -24,16 +26,48 @@ type SQLError struct {
 }
 
 func (e *SQLError) Error() string {
-	return fmt.Sprintf("SQL Error: %s in query %s", e.originalError.Error(), e.query)
+	return fmt.Sprintf("SQL Error: %s in query %s", e.databaseMessage(), quoteSQLDiagnostic(e.query))
+}
+
+func (e *SQLError) Unwrap() error { return e.originalError }
+
+func (e *SQLError) databaseMessage() string {
+	message := quoteSQLDiagnostic(e.originalError.Error())
+	var pgErr *pq.Error
+	if errors.As(e.originalError, &pgErr) && pgErr.Code != "" {
+		message += " (SQLSTATE " + quoteSQLDiagnostic(pgErr.SQLState()) + ")"
+	}
+	return message
 }
 
 type SQLInsertError struct {
 	SQLError
-	data any
+	operation string
+	table     string
+	osmID     *int64
 }
 
 func (e *SQLInsertError) Error() string {
-	return fmt.Sprintf("SQL Error: %s in query %s (%+v)", e.originalError.Error(), e.query, e.data)
+	id := ""
+	if e.osmID != nil {
+		id = fmt.Sprintf(" (osm_id=%d)", *e.osmID)
+	}
+	return fmt.Sprintf("%s %s%s: %s", e.operation, quoteSQLDiagnostic(e.table), id, e.databaseMessage())
+}
+
+func quoteSQLDiagnostic(s string) string {
+	const headBytes, tailBytes = 768, 256
+	if len(s) > headBytes+tailBytes {
+		headEnd, tailStart := headBytes, len(s)-tailBytes
+		for headEnd > 0 && !utf8.RuneStart(s[headEnd]) {
+			headEnd--
+		}
+		for tailStart < len(s) && !utf8.RuneStart(s[tailStart]) {
+			tailStart++
+		}
+		s = s[:headEnd] + "..." + s[tailStart:]
+	}
+	return strconv.Quote(s)
 }
 
 func createTable(tx *sql.Tx, spec TableSpec) error {
@@ -212,7 +246,7 @@ func (pg *PostGIS) GeneralizeUpdates() error {
 	for _, table := range pg.sortedGeneralizedTables() {
 		if ids, ok := pg.updatedIDs[table]; ok {
 			for _, id := range ids {
-				pg.txRouter.Insert(table, []any{id})
+				pg.txRouter.insertElement(table, id, []any{id})
 			}
 		}
 	}
@@ -420,7 +454,7 @@ func (pg *PostGIS) Open() error {
 func (pg *PostGIS) InsertPoint(elem osm.Element, geom geom.Geometry, matches []mapping.Match) error {
 	for _, match := range matches {
 		row := match.Row(&elem, &geom)
-		if err := pg.txRouter.Insert(match.Table.Name, row); err != nil {
+		if err := pg.txRouter.insertElement(match.Table.Name, elem.ID, row); err != nil {
 			return err
 		}
 	}
@@ -430,7 +464,7 @@ func (pg *PostGIS) InsertPoint(elem osm.Element, geom geom.Geometry, matches []m
 func (pg *PostGIS) InsertLineString(elem osm.Element, geom geom.Geometry, matches []mapping.Match) error {
 	for _, match := range matches {
 		row := match.Row(&elem, &geom)
-		if err := pg.txRouter.Insert(match.Table.Name, row); err != nil {
+		if err := pg.txRouter.insertElement(match.Table.Name, elem.ID, row); err != nil {
 			return err
 		}
 	}
@@ -451,7 +485,7 @@ func (pg *PostGIS) InsertLineString(elem osm.Element, geom geom.Geometry, matche
 func (pg *PostGIS) InsertPolygon(elem osm.Element, geom geom.Geometry, matches []mapping.Match) error {
 	for _, match := range matches {
 		row := match.Row(&elem, &geom)
-		if err := pg.txRouter.Insert(match.Table.Name, row); err != nil {
+		if err := pg.txRouter.insertElement(match.Table.Name, elem.ID, row); err != nil {
 			return err
 		}
 	}
@@ -472,7 +506,7 @@ func (pg *PostGIS) InsertPolygon(elem osm.Element, geom geom.Geometry, matches [
 func (pg *PostGIS) InsertRelationMember(rel osm.Relation, m osm.Member, mi int, geom geom.Geometry, matches []mapping.Match) error {
 	for _, match := range matches {
 		row := match.MemberRow(&rel, &m, mi, &geom)
-		if err := pg.txRouter.Insert(match.Table.Name, row); err != nil {
+		if err := pg.txRouter.insertElement(match.Table.Name, rel.ID, row); err != nil {
 			return err
 		}
 	}
@@ -493,13 +527,13 @@ func (pg *PostGIS) InsertRelationMember(rel osm.Relation, m osm.Member, mi int, 
 func (pg *PostGIS) Delete(id int64, matches []mapping.Match) error {
 	for _, match := range matches {
 		if err := pg.txRouter.Delete(match.Table.Name, id); err != nil {
-			return errors.Wrapf(err, "deleting %d from %q", id, match.Table.Name)
+			return err
 		}
 	}
 	if pg.updateGeneralizedTables {
 		for _, generalizedTable := range pg.generalizedFromMatches(matches) {
 			if err := pg.txRouter.Delete(generalizedTable.Name, id); err != nil {
-				return errors.Wrapf(err, "deleting %d from %q", id, generalizedTable.Name)
+				return err
 			}
 		}
 	}

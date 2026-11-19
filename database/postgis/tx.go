@@ -23,7 +23,6 @@ type bulkTableTx struct {
 	Table      string
 	Spec       *TableSpec
 	InsertStmt *sql.Stmt
-	InsertSQL  string
 	wg         *sync.WaitGroup
 	rows       chan []any
 }
@@ -56,11 +55,9 @@ func (tt *bulkTableTx) Begin(tx *sql.Tx) error {
 		return err
 	}
 
-	tt.InsertSQL = tt.Spec.CopySQL()
-
-	stmt, err := tt.Tx.Prepare(tt.InsertSQL)
+	stmt, err := tt.Tx.Prepare(tt.Spec.CopySQL())
 	if err != nil {
-		return &SQLError{tt.InsertSQL, err}
+		return tt.copyError(err)
 	}
 	tt.InsertStmt = stmt
 
@@ -72,13 +69,17 @@ func (tt *bulkTableTx) Insert(row []any) error {
 	return nil
 }
 
+func (tt *bulkTableTx) copyError(err error) error {
+	return &SQLInsertError{SQLError: SQLError{originalError: err}, operation: "COPY into", table: tt.Table}
+}
+
 func (tt *bulkTableTx) loop() {
 	for row := range tt.rows {
 		_, err := tt.InsertStmt.Exec(row...)
 		if err != nil {
 			// InsertStmt uses COPY so the error may not be related to this row.
 			// Abort the import as the whole transaction is lost anyway.
-			log.Fatalf("[fatal] bulk insert into %q: %s", tt.Table, &SQLError{tt.InsertSQL, err})
+			log.Fatal("[fatal] ", tt.copyError(err))
 		}
 	}
 	tt.wg.Done()
@@ -98,12 +99,12 @@ func (tt *bulkTableTx) Commit() error {
 	if tt.InsertStmt != nil {
 		_, err := tt.InsertStmt.Exec()
 		if err != nil {
-			return err
+			return tt.copyError(err)
 		}
 	}
 	err := tt.Tx.Commit()
 	if err != nil {
-		return err
+		return tt.copyError(err)
 	}
 	tt.Tx = nil
 	return nil
@@ -169,7 +170,7 @@ func (tt *syncTableTx) Begin(tx *sql.Tx) error {
 func (tt *syncTableTx) Insert(row []any) error {
 	_, err := tt.InsertStmt.Exec(row...)
 	if err != nil {
-		return &SQLInsertError{SQLError{tt.InsertSQL, err}, row}
+		return &SQLInsertError{SQLError: SQLError{tt.InsertSQL, err}, operation: "insert into", table: tt.Table}
 	}
 	return nil
 }
@@ -177,7 +178,7 @@ func (tt *syncTableTx) Insert(row []any) error {
 func (tt *syncTableTx) Delete(id int64) error {
 	_, err := tt.DeleteStmt.Exec(id)
 	if err != nil {
-		return &SQLInsertError{SQLError{tt.DeleteSQL, err}, id}
+		return &SQLInsertError{SQLError: SQLError{tt.DeleteSQL, err}, operation: "delete from", table: tt.Table, osmID: &id}
 	}
 	return nil
 }

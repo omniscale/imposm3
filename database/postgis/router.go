@@ -36,7 +36,7 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 			tt := NewSynchronousTableTx(pg, table.FullName, table)
 			err := tt.Begin(tx)
 			if err != nil {
-				return nil, errors.Wrapf(err, "begin postgis transaction for table %s", table.FullName)
+				return nil, errors.Wrapf(err, "begin postgis transaction for table %s", quoteSQLDiagnostic(table.FullName))
 			}
 			txr.Tables[tableName] = tt
 		}
@@ -44,7 +44,7 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 			tt := NewSynchronousTableTx(pg, table.FullName, table)
 			err := tt.Begin(tx)
 			if err != nil {
-				return nil, errors.Wrapf(err, "begin postgis transaction for generalized table %s", table.FullName)
+				return nil, errors.Wrapf(err, "begin postgis transaction for generalized table %s", quoteSQLDiagnostic(table.FullName))
 			}
 			txr.Tables[tableName] = tt
 		}
@@ -85,15 +85,25 @@ func (txr *TxRouter) Abort() error {
 func (txr *TxRouter) Insert(table string, row []any) error {
 	tt, ok := txr.Tables[table]
 	if !ok {
-		return errors.New("Insert into unknown table " + table)
+		return errors.New("Insert into unknown table " + quoteSQLDiagnostic(table))
 	}
 	return tt.Insert(row)
+}
+
+func (txr *TxRouter) insertElement(table string, id int64, row []any) error {
+	err := txr.Insert(table, row)
+	if insertErr, ok := err.(*SQLInsertError); ok {
+		withID := *insertErr
+		withID.osmID = new(id)
+		return &withID
+	}
+	return err
 }
 
 func (txr *TxRouter) Delete(table string, id int64) error {
 	tt, ok := txr.Tables[table]
 	if !ok {
-		return errors.New("Delete from unknown table " + table)
+		return errors.Errorf("Delete osm_id=%d from unknown table %s", id, quoteSQLDiagnostic(table))
 	}
 	return tt.Delete(id)
 }
