@@ -77,6 +77,13 @@ func (rw *RelationWriter) loop() {
 NextRel:
 	for r := range rw.rel {
 		rw.progress.AddRelations(1)
+		relMatches := rw.relationMatcher.MatchRelation(r)
+		relMemberMatches := rw.relationMemberMatcher.MatchRelation(r)
+		polygonMatches := rw.polygonMatcher.MatchRelation(r)
+		if len(relMatches) == 0 && len(relMemberMatches) == 0 && len(polygonMatches) == 0 {
+			continue
+		}
+
 		err := rw.osmCache.Ways.FillMembers(r.Members)
 		if err != nil {
 			if err != cache.ErrNotFound {
@@ -106,16 +113,16 @@ NextRel:
 		inserted := false
 		indexOnError := false
 
-		switch handleRelationMembers(rw, r, geos) {
+		switch handleRelationMembers(rw, r, geos, relMemberMatches) {
 		case insertSucceeded:
 			inserted = true
 		case insertFailed:
 			indexOnError = true
 		}
-		if handleRelation(rw, r, geos) {
+		if handleRelation(rw, r, relMatches) {
 			inserted = true
 		}
-		switch handleMultiPolygon(rw, r, geos) {
+		switch handleMultiPolygon(rw, r, geos, polygonMatches) {
 		case insertSucceeded:
 			inserted = true
 		case insertFailed:
@@ -146,9 +153,8 @@ func (rw *RelationWriter) addDiffCacheRefs(relID int64, members []osm.Member) {
 	}
 }
 
-func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) insertStatus {
-	matches := rw.polygonMatcher.MatchRelation(r)
-	if matches == nil {
+func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, matches []mapping.Match) insertStatus {
+	if len(matches) == 0 {
 		return insertNotMatched
 	}
 
@@ -204,20 +210,18 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) i
 	return insertSucceeded
 }
 
-func handleRelation(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) bool {
-	relMatches := rw.relationMatcher.MatchRelation(r)
-	if relMatches == nil {
+func handleRelation(rw *RelationWriter, r *osm.Relation, matches []mapping.Match) bool {
+	if len(matches) == 0 {
 		return false
 	}
 	rel := osm.Relation(*r)
 	rel.ID = rw.relID(r.ID)
-	rw.inserter.InsertPolygon(rel.Element, geomp.Geometry{}, relMatches)
+	rw.inserter.InsertPolygon(rel.Element, geomp.Geometry{}, matches)
 	return true
 }
 
-func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos) insertStatus {
-	relMemberMatches := rw.relationMemberMatcher.MatchRelation(r)
-	if relMemberMatches == nil {
+func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, matches []mapping.Match) insertStatus {
+	if len(matches) == 0 {
 		return insertNotMatched
 	}
 	for i, m := range r.Members {
@@ -282,7 +286,7 @@ func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos
 		rel := osm.Relation(*r)
 		rel.ID = rw.relID(r.ID)
 		gelem.RowContext = geos
-		rw.inserter.InsertRelationMember(rel, m, mi, gelem, relMemberMatches)
+		rw.inserter.InsertRelationMember(rel, m, mi, gelem, matches)
 		geos.Destroy(g)
 	}
 	return insertSucceeded
