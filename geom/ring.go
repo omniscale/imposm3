@@ -12,7 +12,7 @@ type ring struct {
 	refs        []int64
 	nodes       []osm.Node
 	geom        *geos.Geom
-	holes       map[*ring]bool
+	holes       []*ring
 	containedBy int
 	area        float64
 	outer       bool
@@ -44,7 +44,6 @@ func newRing(way *osm.Way) *ring {
 	r.refs = make([]int64, len(way.Refs))
 	r.nodes = make([]osm.Node, len(way.Nodes))
 	r.containedBy = -1
-	r.holes = make(map[*ring]bool)
 	copy(r.refs, way.Refs)
 	copy(r.nodes, way.Nodes)
 	return &r

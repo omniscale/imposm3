@@ -1,8 +1,9 @@
 package geom
 
 import (
+	"cmp"
 	"errors"
-	"sort"
+	"slices"
 
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/geom/geos"
@@ -121,27 +122,23 @@ func buildRings(g *geos.Geos, rel *osm.Relation, maxRingGap float64) ([]*ring, e
 		return nil, err
 	}
 
-	// sort by area (large to small)
+	// Larger rings precede their children.
 	for _, r := range completeRings {
 		r.area = g.Area(r.geom)
 	}
-	sort.Sort(sortableRingsDesc(completeRings))
+	slices.SortFunc(completeRings, func(a, b *ring) int {
+		return cmp.Compare(b.area, a.area)
+	})
 
 	return completeRings, nil
 }
-
-type sortableRingsDesc []*ring
-
-func (r sortableRingsDesc) Len() int           { return len(r) }
-func (r sortableRingsDesc) Less(i, j int) bool { return r[i].area > r[j].area }
-func (r sortableRingsDesc) Swap(i, j int)      { r[i], r[j] = r[j], r[i] }
 
 // buildRelGeometry builds the geometry of rel by creating a multipolygon of all rings.
 // rings need to be sorted by area (large to small).
 func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (_ *geos.Geom, err error) {
 	defer destroyRings(g, rings)
 	totalRings := len(rings)
-	shells := map[*ring]bool{rings[0]: true}
+	isShell := make([]bool, totalRings)
 	for i := range totalRings {
 		testGeom := g.Prepare(rings[i].geom)
 		if testGeom == nil {
@@ -149,30 +146,27 @@ func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (_ *geos.G
 		}
 		for j := i + 1; j < totalRings; j++ {
 			if g.PreparedContains(testGeom, rings[j].geom) {
-				if rings[j].containedBy != -1 {
-					// j is inside a larger ring, remove that relationship
-					// e.g. j is hole inside a hole (i)
-					delete(rings[rings[j].containedBy].holes, rings[j])
-					delete(shells, rings[j])
-				}
-				// remember parent
 				rings[j].containedBy = i
-				// add ring as hole or shell
-				if ringIsHole(rings, j) {
-					rings[i].holes[rings[j]] = true
-					rings[i].outer = false
-				} else {
-					shells[rings[j]] = true
-					rings[i].outer = true
-				}
+				isShell[j] = !ringIsHole(rings, j)
+				rings[i].outer = isShell[j]
 			}
 		}
 		if rings[i].containedBy == -1 {
-			// add as shell if it is not a hole
-			shells[rings[i]] = true
+			isShell[i] = true
 			rings[i].outer = true
 		}
 		g.PreparedDestroy(testGeom)
+	}
+
+	// Collect shells and their holes in ring order once all parents are known.
+	var shells []*ring
+	for i, r := range rings {
+		if isShell[i] {
+			shells = append(shells, r)
+		} else {
+			parent := rings[r.containedBy]
+			parent.holes = append(parent.holes, r)
+		}
 	}
 
 	var polygons []*geos.Geom
@@ -181,9 +175,9 @@ func buildRelGeometry(g *geos.Geos, rel *osm.Relation, rings []*ring) (_ *geos.G
 			g.DestroyAll(polygons)
 		}
 	}()
-	for shell := range shells {
+	for _, shell := range shells {
 		var interiors []*geos.Geom
-		for hole := range shell.holes {
+		for _, hole := range shell.holes {
 			ring := g.Clone(g.ExteriorRing(hole.geom))
 			g.Destroy(hole.geom)
 			hole.geom = nil

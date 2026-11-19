@@ -3,6 +3,7 @@ package geom
 import (
 	"bytes"
 	"math"
+	"slices"
 	"testing"
 
 	osm "github.com/omniscale/go-osm"
@@ -60,6 +61,56 @@ func TestBuildRelationEWKB(t *testing.T) {
 				t.Errorf("SRID %d: got EWKB %s, want %s", srid, got.Wkb, want.Wkb)
 			}
 		}
+	}
+}
+
+func TestMultiPolygonPartOrder(t *testing.T) {
+	square := func(id int64, x, y, size float64) osm.Way {
+		n := id * 10
+		return makeWay(id, nil, []coord{
+			{n, x, y}, {n + 1, x + size, y}, {n + 2, x + size, y + size},
+			{n + 3, x, y + size}, {n, x, y},
+		})
+	}
+	ways := []osm.Way{
+		square(30, 20, 0, 9),
+		makeWay(90, nil, []coord{{1, 40, 0}, {2, 50, 0}, {3, 50, 10}}),
+		makeWay(10, nil, []coord{{3, 50, 10}, {4, 40, 10}, {1, 40, 0}}),
+		square(80, 0, 0, 16), square(70, 1, 1, 2), square(60, 5, 5, 3),
+	}
+	var rel osm.Relation
+	for i := range ways {
+		rel.Members = append(rel.Members, osm.Member{Type: osm.WayMember, ID: ways[i].ID, Way: &ways[i]})
+	}
+	g := geos.NewGeos()
+	defer g.Finish()
+	g.SetHandleSrid(3857)
+	var first []byte
+	for range 10 {
+		got, err := BuildRelation(g, &rel, 0.1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := g.Geoms(got.Geom)
+		if len(parts) != 3 {
+			t.Fatalf("got %d parts, want 3", len(parts))
+		}
+		// Shells are ordered by area, including the shell assembled from two ways.
+		for i, want := range []float64{0, 40, 20} {
+			if x := g.Bounds(parts[i]).MinX; x != want {
+				t.Fatalf("part %d starts at x=%g, want %g", i, x, want)
+			}
+		}
+		if area := g.Area(parts[0]); area != 16*16-2*2-3*3 {
+			t.Fatalf("area of shell with two holes = %g", area)
+		}
+		g.Destroy(got.Geom)
+		if first == nil {
+			first = got.Wkb
+		} else if !bytes.Equal(first, got.Wkb) {
+			t.Fatal("rebuilding relation changed EWKB")
+		}
+		slices.Reverse(rel.Members)
 	}
 }
 
