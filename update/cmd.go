@@ -177,7 +177,8 @@ type updater struct {
 	baseOpts       config.Base
 	commitEachDiff bool
 
-	lastDiff replication.Sequence
+	lastDiff          replication.Sequence
+	pendingCheckpoint *diffstate.DiffState
 
 	db              database.FullDB
 	osmCache        *cache.OSMCache
@@ -197,6 +198,7 @@ func (u *updater) flush() error {
 	defer func() {
 		// reset to prevent commit without import
 		u.lastDiff = replication.Sequence{}
+		u.pendingCheckpoint = nil
 	}()
 
 	if u.tilelist != nil {
@@ -215,9 +217,11 @@ func (u *updater) flush() error {
 		return errors.Wrap(err, "flushing reverse indexes")
 	}
 
-	var lastStateFile = filepath.Join(u.baseOpts.DiffDir, LastStateFilename)
-	if err := markImported(u.lastDiff, lastStateFile); err != nil {
-		return errors.Wrapf(err, "writing checkpoint %s", lastStateFile)
+	if u.pendingCheckpoint != nil {
+		lastStateFile := filepath.Join(u.baseOpts.DiffDir, LastStateFilename)
+		if err := markImported(u.pendingCheckpoint, lastStateFile); err != nil {
+			return errors.Wrapf(err, "writing checkpoint %s", lastStateFile)
+		}
 	}
 
 	return nil
@@ -245,6 +249,9 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 				if err != nil {
 					return errors.Wrapf(err, "reading state %s for diff #%d", seq.StateFilename, seq.Sequence)
 				}
+				if state.Sequence != 0 && state.Sequence != seq.Sequence {
+					return fmt.Errorf("%s: expected diff sequence %d, got %d", seq.StateFilename, seq.Sequence, state.Sequence)
+				}
 				seq.Time = state.Time
 			}
 			if u.lastDiff.Filename == "" {
@@ -252,7 +259,10 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 					return errors.Wrapf(err, "starting transaction for diff %d (%s)", seq.Sequence, seq.Filename)
 				}
 			}
-			u.lastDiff = seq // for last.state.txt update in Flush
+			u.lastDiff = seq
+			if seq.Sequence != 0 {
+				u.pendingCheckpoint = &diffstate.DiffState{Sequence: seq.Sequence, Time: seq.Time}
+			}
 			if err := u.importDiff(seq); err != nil {
 				return err
 			}
@@ -300,51 +310,43 @@ func sequenceFromFiles(files []string, lastStateFile string, force bool) (<-chan
 	}
 
 	c := make(chan replication.Sequence, len(files))
-
+	var nextSequence int
 	for i, oscFile := range files {
-		var state *diffstate.DiffState
+		seq := replication.Sequence{Filename: oscFile, Latest: i == len(files)-1}
 		if strings.HasSuffix(oscFile, ".osc.gz") {
-			stateFile := oscFile[:len(oscFile)-len(".osc.gz")] + ".state.txt"
-			var err error
-			state, err = diffstate.ParseFile(stateFile)
+			stateFile := strings.TrimSuffix(oscFile, ".osc.gz") + ".state.txt"
+			state, err := diffstate.ParseFile(stateFile)
 			if err != nil && !os.IsNotExist(err) {
 				return nil, errors.Wrapf(err, "reading state %s", stateFile)
 			}
-		}
-
-		if state != nil && lastState != nil {
-			if state.Sequence <= lastState.Sequence && !force {
-				log.Printf("[info] Skipping %d (%v), already imported", state.Sequence, state.Time)
-				continue
+			if state != nil {
+				seq.Sequence = state.Sequence
+				seq.Time = state.Time
 			}
 		}
 
-		latest := i == len(files)-1
-
-		if state != nil {
-			c <- replication.Sequence{
-				Sequence: state.Sequence,
-				Filename: oscFile,
-				Time:     state.Time,
-				Latest:   latest,
+		if seq.Sequence != 0 {
+			if nextSequence == 0 && lastState != nil && lastState.Sequence != 0 {
+				if seq.Sequence > lastState.Sequence {
+					nextSequence = lastState.Sequence + 1
+				} else if !force {
+					log.Printf("[info] Skipping %d (%v), already imported", seq.Sequence, seq.Time)
+					continue
+				}
 			}
-		} else {
-			c <- replication.Sequence{
-				Filename: oscFile,
-				Latest:   latest,
+			if nextSequence != 0 && seq.Sequence != nextSequence {
+				return nil, fmt.Errorf("%s: expected diff sequence %d, got %d", oscFile, nextSequence, seq.Sequence)
 			}
+			nextSequence = seq.Sequence + 1
 		}
+		c <- seq
 	}
 	close(c)
 
 	return c, nil
 }
 
-func markImported(seq replication.Sequence, lastStateFile string) error {
-	state := &diffstate.DiffState{
-		Time:     seq.Time,
-		Sequence: seq.Sequence,
-	}
+func markImported(state *diffstate.DiffState, lastStateFile string) error {
 	lastState, err := diffstate.ParseFile(lastStateFile)
 	if err == nil {
 		state.URL = lastState.URL

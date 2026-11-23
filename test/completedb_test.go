@@ -14,6 +14,7 @@ import (
 	"time"
 
 	osm "github.com/omniscale/go-osm/v2"
+	diffstate "github.com/omniscale/go-osm/v2/state"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
@@ -504,7 +505,68 @@ func TestComplete(t *testing.T) {
 	// #######################################################################
 
 	t.Run("Update", func(t *testing.T) {
+		checkpoint := filepath.Join(ts.dir, "last.state.txt")
+		before, err := os.ReadFile(checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
 		ts.updateOsm(t, "build/complete_db.osc.gz")
+		after, err := os.ReadFile(checkpoint)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("unnumbered diff changed checkpoint from %q to %q: %v", before, after, err)
+		}
+	})
+
+	t.Run("DiffGapRecovery", func(t *testing.T) {
+		dir := t.TempDir()
+		checkpoint := filepath.Join(dir, "last.state.txt")
+		previous := diffstate.DiffState{Sequence: 100, Time: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), URL: "https://example.org/minute/"}
+		if err := diffstate.WriteFile(checkpoint, &previous); err != nil {
+			t.Fatal(err)
+		}
+		next := diffstate.DiffState{Sequence: 102, Time: previous.Time.Add(12 * time.Hour)}
+		if err := diffstate.WriteFile(filepath.Join(dir, "102.state.txt"), &next); err != nil {
+			t.Fatal(err)
+		}
+		var data bytes.Buffer
+		gz := gzip.NewWriter(&data)
+		if _, err := gz.Write([]byte("<osmChange/>")); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		numbered := filepath.Join(dir, "102.osc.gz")
+		unnumbered := filepath.Join(dir, "local.osc.gz")
+		for _, path := range []string{numbered, unnumbered} {
+			if err := os.WriteFile(path, data.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runDiff := func() ([]byte, error) {
+			return exec.CommandContext(t.Context(), os.Args[0], "diff", "-commit-latest",
+				"-cachedir", ts.dir, "-diffdir", dir, "-mapping", ts.config.mappingFileName,
+				"-connection", ts.config.connection, "-dbschema-production", ts.dbschemaProduction(),
+				numbered, unnumbered).CombinedOutput()
+		}
+		if out, err := runDiff(); err == nil || !strings.Contains(string(out), "expected diff sequence 101, got 102") {
+			t.Fatalf("expected a missing sequence error: %v\n%s", err, out)
+		}
+		// Simulate the publisher confirming that sequence 101 contained no changes.
+		previous.Sequence = 101
+		if err := diffstate.WriteFile(checkpoint, &previous); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runDiff(); err != nil {
+			t.Fatalf("resuming at sequence 102: %v\n%s", err, out)
+		}
+		got, err := diffstate.ParseFile(checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Sequence != next.Sequence || !got.Time.Equal(next.Time) || got.URL != previous.URL {
+			t.Errorf("checkpoint after mixed batch: %+v", got)
+		}
 	})
 
 	// #######################################################################

@@ -226,11 +226,26 @@ To update an existing database with three change files::
 
   imposm diff -config config.json changes-1.osc.gz changes-2.osc.gz changes-3.osc.gz
 
-Imposm stores the sequence number of the last imported changeset in `${cachedir}/last.state.txt`, if it finds a matching state file (`123.state.txt` for `123.osc.gz`). Imposm refuses to import the same diff files a second time if these state files are present.
+Imposm reads each diff's sequence number from its matching state file (``123.state.txt`` for ``123.osc.gz``) and records the last committed number in ``last.state.txt`` in the diff directory. Supply numbered diffs from the same replication feed in consecutive order. If the checkpoint is 100, the next diff must be 101, even after a long delay in publication. Imposm checks the whole list before importing any files.
+
+Imposm skips leading diffs that the checkpoint already covers. Use ``-force`` to replay a consecutive range of previously imported diffs. If there is no numbered checkpoint, the first numbered file establishes the starting sequence. You can include unnumbered change files in the same command. Only numbered diffs advance the checkpoint.
 
 Remember that you have to make the initial import with the ``-diff`` option. See above.
 
 .. note:: You should not make changes to the mapping file after the initial import. Changes are not detected and this can result aborted updates or incomplete data.
+
+Recovering a missing sequence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Suppose the checkpoint is 100 and the next file you have is 102. ``imposm run`` keeps requesting 101. With ``imposm diff``, a sequence error occurs before any file in that command is applied. If 101 is delayed or the publisher repairs it, supply 101 followed by 102, or let ``run`` fetch them. The publication timestamps can be hours or days apart.
+
+If the publisher confirms that 101 was permanently skipped **and applying 102 to state 100 includes every edit**, you can resume manually.
+
+#. Stop Imposm after the last successful commit. Verify that ``last.state.txt`` in the diff directory records sequence 100 for the affected feed, and save a copy of the file.
+#. Edit just ``sequenceNumber=100`` to ``sequenceNumber=101``. Keep the existing timestamp and replication URL. This makes 102 the next file Imposm will apply.
+#. Restart ``imposm run`` or supply 102 to ``imposm diff``. After committing 102, Imposm records its sequence and timestamp normally.
+
+The presence of 102 alone cannot establish which edits it contains. If 101 contained edits that 102 omits, obtain the missing changes from the publisher. If those changes cannot be recovered or their coverage is uncertain, rebuild the cache and database together from a fresh extract for that feed. The ``-force`` option only replays earlier numbered files.
 
 Expire tiles
 ------------
