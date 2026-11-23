@@ -24,7 +24,7 @@ func MemProfiler(dir string, interval time.Duration) {
 		)
 		f, err := os.Create(filename)
 		if err != nil {
-			log.Fatal(err)
+			log.Fatalf("[error] Creating heap profile: %v", err)
 		}
 		pprof.WriteHeapProfile(f)
 		f.Close()

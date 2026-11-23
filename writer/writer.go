@@ -117,6 +117,6 @@ func destroyClippedParts(g *geos.Geos, input *geos.Geom, parts []*geos.Geom) {
 
 func logInvalidGeometry(err error) {
 	if lvl, ok := err.(ErrorLevel); !ok || lvl.Level() > 0 {
-		log.Println("[warn]: ", err)
+		log.Printf("[warn] Invalid geometry: %v", err)
 	}
 }

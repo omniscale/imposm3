@@ -38,7 +38,7 @@ func newPointFromCoords(coords []any) (Point, error) {
 	}
 
 	if p.Long > 180.0 || p.Long < -180.0 || p.Lat > 90.0 || p.Lat < -90.0 {
-		log.Println("[warn] coordinates outside of world boundary. non-4326?: ", p)
+		log.Printf("[warn] Coordinates %v are outside the bounds of EPSG:4326", p)
 	}
 
 	return p, nil

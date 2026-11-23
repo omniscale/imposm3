@@ -22,7 +22,7 @@ import (
 
 //export goLogString
 func goLogString(msg *C.char) {
-	log.Print(C.GoString(msg))
+	log.Printf("[error] GEOS: %s", C.GoString(msg))
 }
 
 // Geos owns a reentrant handle and its cached WKB writer. Use it from one goroutine at a time.

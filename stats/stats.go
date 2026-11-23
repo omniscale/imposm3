@@ -116,7 +116,7 @@ func (s *Statistics) loop() {
 			tock.Stop()
 			s.counter.PrintStats()
 			if m, i, l := s.missing.Load(), s.invalid.Load(), s.limited.Load(); m+i+l > 0 {
-				log.Printf("[info] element outcomes: missing member=%d, invalid geometry=%d, outside limit=%d", m, i, l)
+				log.Printf("[info] Element outcomes: missing member=%d, invalid geometry=%d, outside limit=%d", m, i, l)
 			}
 			return
 		case <-tock.C:

@@ -58,7 +58,7 @@ func collectRelations(osmCache *cache.OSMCache, ids []int64, recurse bool) relat
 		if err == cache.ErrNotFound {
 			rels[sid] = nil
 		} else if err != nil {
-			log.Fatal(err)
+			log.Fatalf("[error] Reading relation %d: %v", id, err)
 		} else {
 			rels[sid] = &relation{*rel, nil}
 			if recurse {
@@ -84,7 +84,7 @@ func collectWays(osmCache *cache.OSMCache, diffCache *cache.DiffCache, ids []int
 		if err == cache.ErrNotFound {
 			ws[sid] = nil
 		} else if err != nil {
-			log.Fatal(err)
+			log.Fatalf("[error] Reading way %d: %v", id, err)
 		} else {
 			ws[sid] = &way{*w, nil, nil}
 			if recurse {
@@ -107,14 +107,14 @@ func collectNodes(osmCache *cache.OSMCache, diffCache *cache.DiffCache, ids []in
 		sid := strconv.FormatInt(id, 10)
 		n, err := osmCache.Nodes.GetNode(id)
 		if err != cache.ErrNotFound && err != nil {
-			log.Fatal(err)
+			log.Fatalf("[error] Reading node %d: %v", id, err)
 		}
 		if n == nil {
 			n, err = osmCache.Coords.GetCoord(id)
 			if err == cache.ErrNotFound {
 				ns[sid] = nil
 			} else if err != nil {
-				log.Fatal(err)
+				log.Fatalf("[error] Reading coordinates for node %d: %v", id, err)
 			}
 		}
 		if n != nil {
@@ -140,7 +140,7 @@ func Usage() {
 func printJSON(obj any) {
 	bytes, err := json.MarshalIndent(obj, "", "  ")
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Encoding query result: %v", err)
 	}
 	fmt.Println(string(bytes))
 }
@@ -150,7 +150,7 @@ func splitIDs(ids string) []int64 {
 	for s := range strings.SplitSeq(ids, ",") {
 		id, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
-			log.Fatal(err)
+			log.Fatalf("[error] Parsing element ID: %v", err)
 		}
 		result = append(result, id)
 	}
@@ -166,22 +166,22 @@ func Query(args []string) {
 
 	err := flags.Parse(args)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Parsing query-cache options: %v", err)
 	}
 
 	osmCache := cache.NewOSMCache(*cachedir)
 	err = osmCache.Open()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Opening OSM cache: %v", err)
 	}
 	diffCache := cache.NewDiffCache(*cachedir)
 	err = diffCache.Open()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Opening diff cache: %v", err)
 	}
 
 	if *full && *deps {
-		log.Fatal("cannot use -full and -deps option together")
+		log.Fatal("[error] Cannot use -full and -deps together")
 	}
 
 	result := result{}

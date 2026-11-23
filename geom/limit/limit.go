@@ -393,7 +393,7 @@ func flattenPolygons(g *geos.Geos, geoms []*geos.Geom) []*geos.Geom {
 		} else if g.Type(geom) == "Polygon" {
 			result = append(result, geom)
 		} else {
-			log.Printf("unexpected geometry type in flattenPolygons: %s", g.Type(geom))
+			log.Printf("[warn] Unexpected geometry type in flattenPolygons: %s", g.Type(geom))
 			g.Destroy(geom)
 		}
 	}
@@ -411,7 +411,7 @@ func flattenLineStrings(g *geos.Geos, geoms []*geos.Geom) []*geos.Geom {
 		} else if g.Type(geom) == "LineString" {
 			result = append(result, geom)
 		} else {
-			log.Printf("unexpected geometry type in flattenLineStrings: %s", g.Type(geom))
+			log.Printf("[warn] Unexpected geometry type in flattenLineStrings: %s", g.Type(geom))
 			g.Destroy(geom)
 		}
 	}

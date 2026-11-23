@@ -136,7 +136,7 @@ func Geometry(val string, elem *osm.Element, geom *geom.Geometry, match Match) a
 }
 
 func MakePseudoArea(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {
-	log.Println("[warn] pseudoarea type is deprecated and will be removed. See area and webmerc_area type.")
+	log.Println("[warn] The pseudoarea type is deprecated and will be removed. See the area and webmerc_area types.")
 	return Area, nil
 }
 
@@ -298,7 +298,7 @@ func DefaultWayZOrder(val string, elem *osm.Element, geom *geom.Geometry, match 
 }
 
 func MakeZOrder(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {
-	log.Println("[warn] zorder type is deprecated and will be removed. See enumerate type.")
+	log.Println("[warn] The zorder type is deprecated and will be removed. See the enumerate type.")
 	_rankList, ok := column.Args["ranks"]
 	if !ok {
 		return nil, errors.New("missing ranks in args for zorder")

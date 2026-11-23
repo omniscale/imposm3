@@ -36,7 +36,7 @@ func Main(usage func()) {
 	}
 
 	if strings.HasSuffix(os.Args[0], "imposm3") {
-		fmt.Println("WARNING: Use imposm binary instead of imposm3!")
+		log.Println("[warn] The imposm3 binary name is deprecated. Use imposm.")
 	}
 
 	switch os.Args[1] {
@@ -67,7 +67,7 @@ func Main(usage func()) {
 		os.Exit(0)
 	default:
 		usage()
-		log.Fatalf("invalid command: '%s'", os.Args[1])
+		log.Fatalf("[error] Invalid command: %q", os.Args[1])
 	}
 	os.Exit(0)
 

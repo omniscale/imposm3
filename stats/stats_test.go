@@ -46,6 +46,19 @@ func TestProgressRates(t *testing.T) {
 	}
 }
 
+func TestElementOutcomesLog(t *testing.T) {
+	var output bytes.Buffer
+	defer log.DefaultLogger.SetOutput(log.DefaultLogger.Writer())
+	log.DefaultLogger.SetOutput(&output)
+
+	s := NewStatsReporter()
+	s.MissingMember()
+	s.Stop()
+	if !strings.Contains(output.String(), "[info] Element outcomes: missing member=1, invalid geometry=0, outside limit=0\n") {
+		t.Errorf("unexpected element outcomes log: %s", output.String())
+	}
+}
+
 func TestRatesForSequentialElementTypes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewCounter()

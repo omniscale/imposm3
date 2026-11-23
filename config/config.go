@@ -232,11 +232,11 @@ func ParseImport(args []string) Import {
 
 	err := flags.Parse(args)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Parsing import options: %v", err)
 	}
 	err = opts.Base.updateFromConfig()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Reading configuration %s: %v", opts.Base.ConfigFile, err)
 	}
 	errs := opts.Base.check()
 	if len(errs) != 0 {
@@ -268,7 +268,7 @@ func ParseDiffImport(args []string) (Base, []string) {
 
 	err := flags.Parse(args)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Parsing diff options: %v", err)
 	}
 
 	// If expiretiles-zoom hasn't been explicitly set on the command-line, use the
@@ -278,7 +278,7 @@ func ParseDiffImport(args []string) (Base, []string) {
 	}
 	err = opts.updateFromConfig()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Reading configuration %s: %v", opts.ConfigFile, err)
 	}
 
 	errs := opts.check()
@@ -312,7 +312,7 @@ func ParseRunImport(args []string) Base {
 
 	err := flags.Parse(args)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Parsing run options: %v", err)
 	}
 
 	// If expiretiles-zoom hasn't been explicitly set on the command-line, use the
@@ -322,7 +322,7 @@ func ParseRunImport(args []string) Base {
 	}
 	err = opts.updateFromConfig()
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("[error] Reading configuration %s: %v", opts.ConfigFile, err)
 	}
 
 	errs := opts.check()
@@ -335,9 +335,8 @@ func ParseRunImport(args []string) Base {
 }
 
 func reportErrors(errs []error) {
-	fmt.Println("errors in config/options:")
 	for _, err := range errs {
-		fmt.Printf("\t%s\n", err)
+		log.Printf("[error] Invalid configuration: %v", err)
 	}
 	os.Exit(1)
 }

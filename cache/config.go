@@ -98,11 +98,11 @@ func init() {
 	if cacheConfFile != "" {
 		data, err := os.ReadFile(cacheConfFile)
 		if err != nil {
-			log.Fatal("[fatal] Reading cache config:", err)
+			log.Fatalf("[error] Reading cache config: %v", err)
 		}
 		err = json.Unmarshal(data, &globalCacheOptions)
 		if err != nil {
-			log.Fatal("[fatal] Parsing cache config:", err)
+			log.Fatalf("[error] Parsing cache config %s: %v", cacheConfFile, err)
 		}
 	}
 }

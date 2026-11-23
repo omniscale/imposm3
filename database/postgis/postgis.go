@@ -229,7 +229,7 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 			// Generalized tables also do not have a PRIMARY KEY.
 			sql := fmt.Sprintf(`CREATE INDEX "%s_%s_idx" ON "%s"."%s" USING BTREE ("%s")`,
 				tableName, col.Name, pg.Config.ImportSchema, tableName, col.Name)
-			step := log.Step(fmt.Sprintf("Creating OSM id index on %s", tableName))
+			step := log.Step(fmt.Sprintf("Creating OSM ID index on %s", tableName))
 			_, err := pg.Db.Exec(sql)
 			step()
 			if err != nil {

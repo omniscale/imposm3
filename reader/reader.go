@@ -131,7 +131,7 @@ func ReadPbfWithCache(
 		return err
 	}
 	if header.Time.Unix() != 0 {
-		log.Printf("[info] reading %s with data till %v", filename, header.Time.Local())
+		log.Printf("[info] Reading %s with data till %v", filename, header.Time.Local())
 	}
 
 	waitWriter := sync.WaitGroup{}

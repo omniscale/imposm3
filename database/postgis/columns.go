@@ -56,7 +56,7 @@ type validatedGeometryType struct {
 func (t *validatedGeometryType) GeneralizeSQL(colSpec *ColumnSpec, spec *GeneralizedTableSpec) string {
 	if spec.Source.GeometryType != "polygon" {
 		// TODO return warning earlier
-		log.Printf("[warn] validated_geometry column returns polygon geometries for %s", spec.FullName)
+		log.Printf("[warn] The validated_geometry column returns polygon geometries for %s", spec.FullName)
 	}
 	return fmt.Sprintf(`ST_MakeValid(ST_SimplifyPreserveTopology("%s", %f), 'method=structure')::Geometry as "%s"`,
 		colSpec.Name, spec.Tolerance, colSpec.Name,

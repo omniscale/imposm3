@@ -26,7 +26,7 @@ import (
 
 func Import(importOpts config.Import) {
 	if err := runImport(importOpts); err != nil {
-		log.Fatal("[error] ", err)
+		log.Fatalf("[error] Import failed: %v", err)
 	}
 }
 
@@ -326,7 +326,7 @@ func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.M
 	}
 	openCache := func() (*cache.OSMCache, error) {
 		if exists && opts.Overwritecache {
-			log.Printf("[info] removing existing cache %s", opts.Base.CacheDir)
+			log.Printf("[info] Removing existing cache %s", opts.Base.CacheDir)
 			if err := osmCache.Remove(); err != nil {
 				return nil, fmt.Errorf("removing cache: %w", err)
 			}

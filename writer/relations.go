@@ -203,7 +203,7 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, m
 		}
 		defer destroyClippedParts(geos, geom.Geom, parts)
 		if duration := time.Since(start); duration > time.Minute {
-			log.Printf("[warn]: clipping relation %d to -limitto took %s", r.ID, duration)
+			log.Printf("[warn] Clipping relation %d to -limitto took %s", r.ID, duration)
 		}
 		if len(parts) == 0 {
 			return insertSkipped, nil

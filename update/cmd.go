@@ -34,7 +34,7 @@ func Diff(baseOpts config.Base, files []string) {
 			if !baseOpts.ForceDiffImport || !stderrors.As(err, &previous) {
 				return err
 			}
-			log.Printf("[warn] -force: importing supplied files despite interrupted diff import starting at %s (marker %s)", previous.start, previous.path)
+			log.Printf("[warn] Importing supplied files with -force despite interrupted diff import starting at %s (marker %s)", previous.start, previous.path)
 		}
 		nextSeq, err := sequenceFromFiles(files, filepath.Join(baseOpts.DiffDir, LastStateFilename), baseOpts.ForceDiffImport)
 		if err != nil {
@@ -79,7 +79,7 @@ func withUpdateCache(baseOpts config.Base, apply func(*cache.OSMCache) error) {
 		if markerErr := checkInterruptedDiff(baseOpts.CacheDir); markerErr != nil {
 			err = stderrors.Join(err, errors.Wrap(markerErr, "check whether another updater is running"))
 		}
-		log.Fatalf("[error] opening OSM cache: %v", err)
+		log.Fatalf("[error] Opening OSM cache: %v", err)
 	}
 	// Read the marker and checkpoint while holding the LevelDB writer lock.
 	err := apply(osmCache)
@@ -258,7 +258,7 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 			return nil
 		case seq := <-nextSeq:
 			if seq.Error != nil {
-				log.Printf("[error] Get seq #%d: %s", seq.Sequence, seq.Error)
+				log.Printf("[error] Fetching diff #%d: %v", seq.Sequence, seq.Error)
 				continue
 			}
 

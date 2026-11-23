@@ -224,7 +224,7 @@ func TestComplete(t *testing.T) {
 		if state, err := diffstate.ParseFile(checkpoint); err != nil || state.Sequence != 2 {
 			t.Fatalf("expected first forced file to commit: %+v, %v", state, err)
 		}
-		if out, err := force(second); err != nil || !strings.Contains(string(out), "[warn] -force") ||
+		if out, err := force(second); err != nil || !strings.Contains(string(out), "[warn] Importing supplied files with -force") ||
 			!strings.Contains(string(out), first) || !strings.Contains(string(out), "Importing #2") {
 			t.Fatalf("expected logged override and replay of #2: %v\n%s", err, out)
 		}

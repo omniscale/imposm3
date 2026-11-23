@@ -385,7 +385,7 @@ func (m *Mapping) addFilters(filters tableElementFilters) {
 			continue
 		}
 		if t.Filters.ExcludeTags != nil {
-			log.Println("[warn]: exclude_tags filter is deprecated and will be removed. See require and reject filter.")
+			log.Println("[warn] The exclude_tags filter is deprecated and will be removed. See the require and reject filters.")
 			for _, filterKeyVal := range *t.Filters.ExcludeTags {
 				// Convert `exclude_tags`` filter to `reject` filter !
 				keyname := filterKeyVal[0]
@@ -452,12 +452,12 @@ func makeRegexpFiltersFunction(_ string, virtualTrue bool, virtualFalse bool, vK
 func makeFiltersFunction(tablename string, virtualTrue bool, virtualFalse bool, vKeyname string, vVararr []config.OrderedValue) func(tags osm.Tags, key Key, closed bool) bool {
 
 	if findValueInOrderedValue("__nil__", vVararr) { // check __nil__
-		log.Println("[warn] Filter value '__nil__' is not supported ! (tablename:" + tablename + ")")
+		log.Printf("[warn] Unsupported filter value '__nil__' in table %s", tablename)
 	}
 
 	if findValueInOrderedValue("__any__", vVararr) { // check __any__
 		if len(vVararr) > 1 {
-			log.Println("[warn] Multiple filter value with '__any__' keywords is not valid! (tablename:" + tablename + ")")
+			log.Printf("[warn] Filter value '__any__' cannot be combined with other values in table %s", tablename)
 		}
 		return func(tags osm.Tags, key Key, closed bool) bool {
 			if _, ok := tags[vKeyname]; ok {

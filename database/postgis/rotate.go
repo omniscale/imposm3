@@ -42,12 +42,12 @@ func (pg *PostGIS) rotate(source, dest, backup string) error {
 		}
 
 		if !sourceExists {
-			log.Printf("[warn] skipping rotate of %s, table does not exists in %s", tableName, source)
+			log.Printf("[warn] Skipping rotation of %s because the table does not exist in %s", tableName, source)
 			continue
 		}
 
 		if destExists {
-			log.Printf("[info] backup of %s, to %s", tableName, backup)
+			log.Printf("[info] Backing up %s to %s", tableName, backup)
 			if backupExists {
 				err = dropTableIfExists(tx, backup, tableName)
 				if err != nil {
@@ -101,7 +101,7 @@ func (pg *PostGIS) RemoveBackup() error {
 			return err
 		}
 		if backupExists {
-			log.Printf("[info] removing backup of %s from %s", tableName, backup)
+			log.Printf("[info] Removing backup of %s from %s", tableName, backup)
 			err = dropTableIfExists(tx, backup, tableName)
 			if err != nil {
 				return err

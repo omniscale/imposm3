@@ -9,6 +9,6 @@ import (
 
 func StartHTTPPProf(bind string) {
 	go func() {
-		log.Println(http.ListenAndServe(bind, nil))
+		log.Printf("[error] HTTP profile server: %v", http.ListenAndServe(bind, nil))
 	}()
 }
