@@ -2,7 +2,6 @@ package stats
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -14,48 +13,51 @@ type ElementCount struct {
 }
 
 func NewRpsCounter() *RpsCounter {
-	return &RpsCounter{
-		mu: &sync.Mutex{},
-	}
+	return &RpsCounter{}
 }
 
+// Reads and writes process element types in sequence. Measure each type from
+// its first to its last positive Add so time spent on other types is excluded.
 type RpsCounter struct {
-	counter int64
-	lastAdd int64
-	start   time.Time
-	stop    time.Time
-	updated bool
-	mu      *sync.Mutex
-	total   int64
+	mu        sync.Mutex
+	counter   int64
+	total     int64
+	firstAdd  time.Time
+	lastAdd   time.Time
+	lastTick  time.Time
+	lastCount int64
 }
 
 func (r *RpsCounter) Add(n int) {
-	atomic.AddInt64(&r.counter, int64(n))
-	atomic.AddInt64(&r.lastAdd, int64(n))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.counter += int64(n)
 	if n > 0 {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.start.IsZero() {
-			r.start = time.Now()
+		r.lastAdd = time.Now()
+		if r.firstAdd.IsZero() {
+			r.firstAdd = r.lastAdd
+			r.lastTick = r.firstAdd
 		}
-		r.updated = true
 	}
 }
 
 func (r *RpsCounter) Value() int64 {
-	return atomic.LoadInt64(&r.counter)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.counter
+}
+
+// Use at least one second so that brief phases don't extrapolate a short burst.
+func perSecond(count int64, elapsed time.Duration) float64 {
+	return float64(count) / max(elapsed, time.Second).Seconds()
 }
 
 func (r *RpsCounter) Rps() float64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return float64(atomic.LoadInt64(&r.counter)) / float64(r.stop.Sub(r.start).Seconds())
+	return r.Count().Rps
 }
 
 func (r *RpsCounter) LastRps() float64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return float64(atomic.LoadInt64(&r.lastAdd)) / float64(time.Since(r.stop).Seconds())
+	return r.Count().LastRps
 }
 
 func (r *RpsCounter) Progress() float64 {
@@ -63,24 +65,23 @@ func (r *RpsCounter) Progress() float64 {
 		return -1.0
 	}
 
-	return float64(atomic.LoadInt64(&r.counter)) / float64(r.total)
+	return float64(r.Value()) / float64(r.total)
 }
 
 func (r *RpsCounter) Count() ElementCount {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return ElementCount{
-		Current: r.Value(),
+		Current: r.counter,
 		Total:   r.total,
-		Rps:     r.Rps(),
-		LastRps: r.LastRps(),
+		Rps:     perSecond(r.counter, r.lastAdd.Sub(r.firstAdd)),
+		LastRps: perSecond(r.counter-r.lastCount, r.lastAdd.Sub(r.lastTick)),
 	}
 }
 
 func (r *RpsCounter) Tick() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.updated {
-		r.stop = time.Now()
-		r.updated = false
-	}
-	atomic.StoreInt64(&r.lastAdd, 0)
+	r.lastCount = r.counter
+	r.lastTick = time.Now()
 }

@@ -57,9 +57,9 @@ func (c *Counter) CurrentCount() *ElementCounts {
 	}
 }
 
-// Duration returns the duration since start with seconds precission.
+// Duration returns the elapsed time in whole seconds.
 func (c *Counter) Duration() time.Duration {
-	return time.Duration(int64(time.Since(c.start).Seconds()) * 1000 * 1000 * 1000)
+	return time.Since(c.start).Truncate(time.Second)
 }
 
 type Statistics struct {
@@ -133,20 +133,27 @@ func fmtPercentOrVal(progress float64, value int64) string {
 	return fmt.Sprintf("%4.1f%%", progress*100)
 }
 
-func roundInt(val float64, round int) int64 {
-	return int64(val/float64(round)) * int64(round)
+func fmtRate(rate float64) string {
+	if rate > 0 && rate < 1 {
+		return "<1"
+	}
+	return fmt.Sprintf("%.0f", rate)
 }
 
 func (c *Counter) PrintStats() {
-	log.Printf("[progress] %6s C: %7d/s (%s) N: %7d/s (%s) W: %7d/s (%s) R: %6d/s (%s)",
-		c.Duration(),
-		roundInt(c.Coords.Rps(), 1000),
+	elapsed := c.Duration()
+	if elapsed < time.Minute {
+		elapsed = time.Since(c.start).Round(time.Millisecond)
+	}
+	log.Printf("[progress] %6s C: %7s/s (%s) N: %7s/s (%s) W: %7s/s (%s) R: %6s/s (%s)",
+		elapsed,
+		fmtRate(c.Coords.Rps()),
 		fmtPercentOrVal(c.Coords.Progress(), c.Coords.Value()),
-		roundInt(c.Nodes.Rps(), 100),
+		fmtRate(c.Nodes.Rps()),
 		fmtPercentOrVal(c.Nodes.Progress(), c.Nodes.Value()),
-		roundInt(c.Ways.Rps(), 100),
+		fmtRate(c.Ways.Rps()),
 		fmtPercentOrVal(c.Ways.Progress(), c.Ways.Value()),
-		roundInt(c.Relations.Rps(), 10),
+		fmtRate(c.Relations.Rps()),
 		fmtPercentOrVal(c.Relations.Progress(), c.Relations.Value()),
 	)
 }
