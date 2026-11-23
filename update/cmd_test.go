@@ -30,8 +30,8 @@ func TestSequenceFromFiles(t *testing.T) {
 		{"duplicate in batch", 10, []int{11, 11}, false, nil, "expected diff sequence 12, got 11"},
 		{"out of order", 10, []int{11, 10}, false, nil, "expected diff sequence 12, got 10"},
 		{"force replay", 10, []int{9, 10, 11}, true, []int{9, 10, 11}, ""},
-		{"force with gap", 10, []int{12}, true, nil, "expected diff sequence 11, got 12"},
-		{"gap in forced replay", 10, []int{8, 10}, true, nil, "expected diff sequence 9, got 10"},
+		{"force with gap", 10, []int{12}, true, []int{12}, ""},
+		{"force preserves input order and duplicates", 10, []int{8, 12, 0, 10, 10}, true, []int{8, 12, 0, 10, 10}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

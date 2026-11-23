@@ -201,13 +201,35 @@ func TestComplete(t *testing.T) {
 		for _, command := range []string{"diff", "run"} {
 			args := append([]string{command}, common...)
 			if command == "diff" {
-				args = append(args, "-force", second)
+				args = append(args, second)
 			}
 			out, err := exec.CommandContext(ctx, os.Args[0], args...).CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "interrupted diff import") ||
 				!strings.Contains(string(out), first) || !strings.Contains(string(out), filepath.Join(cacheDir, "diff-in-progress")) {
 				t.Errorf("%s restart should identify the first unnumbered diff: %v\n%s", command, err, out)
 			}
+		}
+		force := func(files ...string) ([]byte, error) {
+			args := append([]string{"diff", "-force"}, common...)
+			return exec.CommandContext(ctx, os.Args[0], append(args, files...)...).CombinedOutput()
+		}
+		marker := filepath.Join(cacheDir, "diff-in-progress")
+		missing := filepath.Join(diffDir, "missing.osc.gz")
+		if out, err := force(second, missing); err == nil || !strings.Contains(string(out), missing) {
+			t.Fatalf("expected forced import to reach the missing file: %v\n%s", err, out)
+		}
+		if got, err := os.ReadFile(marker); err != nil || !strings.Contains(string(got), first) {
+			t.Fatalf("original recovery marker after failed forced import: %q, %v", got, err)
+		}
+		if state, err := diffstate.ParseFile(checkpoint); err != nil || state.Sequence != 2 {
+			t.Fatalf("expected first forced file to commit: %+v, %v", state, err)
+		}
+		if out, err := force(second); err != nil || !strings.Contains(string(out), "[warn] -force") ||
+			!strings.Contains(string(out), first) || !strings.Contains(string(out), "Importing #2") {
+			t.Fatalf("expected logged override and replay of #2: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("marker after successful forced import: %v", err)
 		}
 	})
 
@@ -614,36 +636,38 @@ func TestComplete(t *testing.T) {
 		if err := diffstate.WriteFile(filepath.Join(dir, "102.state.txt"), &next); err != nil {
 			t.Fatal(err)
 		}
-		var data bytes.Buffer
-		gz := gzip.NewWriter(&data)
-		if _, err := gz.Write([]byte("<osmChange/>")); err != nil {
-			t.Fatal(err)
-		}
-		if err := gz.Close(); err != nil {
-			t.Fatal(err)
-		}
+		const nodeID = 876591
 		numbered := filepath.Join(dir, "102.osc.gz")
 		unnumbered := filepath.Join(dir, "local.osc.gz")
-		for _, path := range []string{numbered, unnumbered} {
-			if err := os.WriteFile(path, data.Bytes(), 0644); err != nil {
+		for _, file := range []struct{ path, changes string }{
+			{numbered, fmt.Sprintf(`<create><node id="%d" lat="51" lon="9"/></create>`, nodeID)},
+			{unnumbered, ""},
+		} {
+			var data bytes.Buffer
+			gz := gzip.NewWriter(&data)
+			if _, err := fmt.Fprintf(gz, "<osmChange>%s</osmChange>", file.changes); err != nil {
+				t.Fatal(err)
+			}
+			if err := gz.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file.path, data.Bytes(), 0644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		runDiff := func() ([]byte, error) {
-			return exec.CommandContext(t.Context(), os.Args[0], "diff", "-commit-latest",
+		runDiff := func(flags ...string) ([]byte, error) {
+			args := []string{"diff", "-commit-latest",
 				"-cachedir", ts.dir, "-diffdir", dir, "-mapping", ts.config.mappingFileName,
-				"-connection", ts.config.connection, "-dbschema-production", ts.dbschemaProduction(),
-				numbered, unnumbered).CombinedOutput()
+				"-connection", ts.config.connection, "-dbschema-production", ts.dbschemaProduction()}
+			args = append(args, flags...)
+			args = append(args, numbered, unnumbered)
+			return exec.CommandContext(t.Context(), os.Args[0], args...).CombinedOutput()
 		}
 		if out, err := runDiff(); err == nil || !strings.Contains(string(out), "expected diff sequence 101, got 102") {
 			t.Fatalf("expected a missing sequence error: %v\n%s", err, out)
 		}
 		// Simulate the publisher confirming that sequence 101 contained no changes.
-		previous.Sequence = 101
-		if err := diffstate.WriteFile(checkpoint, &previous); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := runDiff(); err != nil {
+		if out, err := runDiff("-force"); err != nil {
 			t.Fatalf("resuming at sequence 102: %v\n%s", err, out)
 		}
 		got, err := diffstate.ParseFile(checkpoint)
@@ -655,6 +679,11 @@ func TestComplete(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(ts.dir, "diff-in-progress")); !os.IsNotExist(err) {
 			t.Errorf("recovery marker after successful commit: %v", err)
+		}
+		c := ts.cache(t)
+		defer c.Close()
+		if _, err := c.Coords.GetCoord(nodeID); err != nil {
+			t.Errorf("node from forced diff missing from cache: %v", err)
 		}
 	})
 

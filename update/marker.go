@@ -21,8 +21,12 @@ func (u *updater) batchStart() string {
 	return fmt.Sprintf("%q", u.firstDiff.Filename)
 }
 
-func interruptedDiffError(path, start string) error {
-	return fmt.Errorf("interrupted diff import starting at %s (marker %s). Before resuming, verify that the cache, PostGIS and checkpoint agree or restore them from the same backup point", start, path)
+type interruptedDiff struct {
+	path, start string
+}
+
+func (m *interruptedDiff) Error() string {
+	return fmt.Sprintf("interrupted diff import starting at %s (marker %s). Before resuming, verify that the cache, PostGIS and checkpoint agree or restore them from the same backup point", m.start, m.path)
 }
 
 func checkInterruptedDiff(cacheDir string) error {
@@ -38,18 +42,19 @@ func checkInterruptedDiff(cacheDir string) error {
 	if start == "" {
 		start = "an unknown diff (empty marker)"
 	}
-	return interruptedDiffError(path, start)
+	return &interruptedDiff{path: path, start: start}
 }
 
 func (u *updater) markInProgress() error {
-	if u.markerWritten {
+	if u.marker != nil {
 		return nil
 	}
 	// Publish a complete record before changing any cache. The cache lock
 	// also protects the temporary file left by a crash before the rename.
 	path := u.markerPath()
+	marker := &interruptedDiff{path: path, start: u.batchStart()}
 	tmp := path + "~"
-	if err := os.WriteFile(tmp, []byte(u.batchStart()+"\n"), 0644); err != nil {
+	if err := os.WriteFile(tmp, []byte(marker.start+"\n"), 0644); err != nil {
 		return err
 	}
 	if err := syncPath(tmp); err != nil {
@@ -58,7 +63,7 @@ func (u *updater) markInProgress() error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	u.markerWritten = true
+	u.marker = marker
 	return syncPath(filepath.Dir(path))
 }
 

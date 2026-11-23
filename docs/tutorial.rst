@@ -228,7 +228,9 @@ To update an existing database with three change files::
 
 Imposm reads each diff's sequence number from its matching state file (``123.state.txt`` for ``123.osc.gz``) and records the last committed number in ``last.state.txt`` in the diff directory. Supply numbered diffs from the same replication feed in consecutive order. If the checkpoint is 100, the next diff must be 101, even after a long delay in publication. Imposm checks the whole list before importing any files.
 
-Imposm skips leading diffs that the checkpoint already covers. Use ``-force`` to replay a consecutive range of previously imported diffs. If there is no numbered checkpoint, the first numbered file establishes the starting sequence. You can include unnumbered change files in the same command. Only numbered diffs advance the checkpoint.
+By default Imposm skips leading diffs that the checkpoint already covers. If there is no numbered checkpoint, the first numbered file establishes the starting sequence. You can include unnumbered change files in the same command.
+
+Use ``imposm diff -force`` to apply every file in command-line order, including duplicates, gaps, or earlier sequences. Each commit records the last numbered file it contains, so a forced replay can move the checkpoint backwards. A commit containing only unnumbered files preserves the checkpoint.
 
 Remember that you have to make the initial import with the ``-diff`` option. See above.
 
@@ -239,13 +241,13 @@ Recovering a missing sequence
 
 Suppose the checkpoint is 100 and the next file you have is 102. ``imposm run`` keeps requesting 101. With ``imposm diff``, a sequence error occurs before any file in that command is applied. If 101 is delayed or the publisher repairs it, supply 101 followed by 102, or let ``run`` fetch them. The publication timestamps can be hours or days apart.
 
-If the publisher confirms that 101 was permanently skipped **and applying 102 to state 100 includes every edit**, you can resume manually.
+If the publisher confirms that 101 was permanently skipped **and applying 102 to state 100 includes every edit**, stop ``run`` and apply 102 with its matching state file::
 
-#. Stop Imposm after the last successful commit. Verify that ``last.state.txt`` in the diff directory records sequence 100 for the affected feed, and save a copy of the file.
-#. Edit just ``sequenceNumber=100`` to ``sequenceNumber=101``. Keep the existing timestamp and replication URL. This makes 102 the next file Imposm will apply.
-#. Restart ``imposm run`` or supply 102 to ``imposm diff``. After committing 102, Imposm records its sequence and timestamp normally.
+  imposm diff -config config.json -force 102.osc.gz
 
-The presence of 102 alone cannot establish which edits it contains. If 101 contained edits that 102 omits, obtain the missing changes from the publisher. If those changes cannot be recovered or their coverage is uncertain, rebuild the cache and database together from a fresh extract for that feed. The ``-force`` option only replays earlier numbered files.
+After the commit, the checkpoint records 102 and ``imposm run`` resumes at 103.
+
+The presence of 102 alone cannot establish which edits it contains. If 101 contained edits that 102 omits, obtain the missing changes from the publisher. If those changes cannot be recovered or their coverage is uncertain, rebuild the cache and database together from a fresh extract for that feed.
 
 Recovering an interrupted diff import
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -254,7 +256,9 @@ If ``diff`` or ``run`` reports an interrupted import, look for ``diff-in-progres
 
 Leave updates stopped while investigating. PostgreSQL can roll back a deleted row after Imposm has already removed the OSM element from LevelDB. Replaying the diff can then leave that row in PostGIS. A failure writing ``last.state.txt`` can also leave the checkpoint behind an already committed database.
 
-Restore the OSM cache, its reverse indexes, PostGIS, and the replication checkpoint from the same completed update, then resume from that checkpoint. If you have no matching backup and cannot establish consistency, rebuild from a fresh extract. An interruption just before marker removal can leave all three states consistent. Remove a remaining ``diff-in-progress`` file manually only after verifying or restoring that consistency. Both commands check the marker on startup, including ``diff -force``.
+Restore the OSM cache, its reverse indexes, PostGIS, and the replication checkpoint from the same completed update, then resume from that checkpoint. If you have no matching backup and cannot establish consistency, rebuild from a fresh extract. An interruption just before marker removal can leave all three states consistent. Once you verify consistency, you can remove the remaining marker and resume.
+
+To apply specific files despite a marker, use ``imposm diff -force``. Imposm logs the override and keeps the original marker until the last supplied file commits and its caches and checkpoint are flushed. If the import fails partway, the marker continues to block ordinary ``diff`` and ``run``. Earlier files may already have committed.
 
 Expire tiles
 ------------

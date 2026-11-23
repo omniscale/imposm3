@@ -253,7 +253,7 @@ func ParseDiffImport(args []string) (Base, []string) {
 	addBaseFlags(&opts, flags)
 	flags.StringVar(&opts.ExpireTilesDir, "expiretiles-dir", "", "write expire tiles into dir")
 	flags.IntVar(&opts.ExpireTilesZoom, "expiretiles-zoom", 14, "write expire tiles in this zoom level")
-	flags.BoolVar(&opts.ForceDiffImport, "force", false, "force import of diff if sequence was already imported")
+	flags.BoolVar(&opts.ForceDiffImport, "force", false, "import all supplied diff files in order, ignoring sequence checks and an interrupted-import marker")
 	flags.BoolVar(&opts.CommitLatest, "commit-latest", false, "commit after last diff, instead after each diff")
 
 	flags.Usage = func() {
