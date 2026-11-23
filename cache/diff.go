@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,7 +16,6 @@ import (
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
-	"github.com/omniscale/imposm3/log"
 )
 
 type DiffCache struct {
@@ -29,31 +31,39 @@ func NewDiffCache(dir string) *DiffCache {
 	return cache
 }
 
-func (c *DiffCache) Close() {
+func (c *DiffCache) Close() error {
+	var errs []error
 	if c.Coords != nil {
-		c.Coords.Close()
+		errs = append(errs, c.Coords.Close())
 		c.Coords = nil
 	}
 	if c.CoordsRel != nil {
-		c.CoordsRel.Close()
+		errs = append(errs, c.CoordsRel.Close())
 		c.CoordsRel = nil
 	}
 	if c.Ways != nil {
-		c.Ways.Close()
+		errs = append(errs, c.Ways.Close())
 		c.Ways = nil
 	}
+	c.opened = false
+	return errors.Join(errs...)
 }
 
-func (c *DiffCache) Flush() {
+func (c *DiffCache) Flush() error {
 	if c.Coords != nil {
-		c.Coords.Flush()
+		if err := c.Coords.Flush(); err != nil {
+			return err
+		}
 	}
 	if c.CoordsRel != nil {
-		c.CoordsRel.Flush()
+		if err := c.CoordsRel.Flush(); err != nil {
+			return err
+		}
 	}
 	if c.Ways != nil {
-		c.Ways.Flush()
+		return c.Ways.Flush()
 	}
+	return nil
 }
 
 func (c *DiffCache) Open() error {
@@ -104,7 +114,9 @@ func (c *DiffCache) Exists() bool {
 
 func (c *DiffCache) Remove() error {
 	if c.opened {
-		c.Close()
+		if err := c.Close(); err != nil {
+			return err
+		}
 	}
 	if err := os.RemoveAll(filepath.Join(c.Dir, "coords_index")); err != nil {
 		return err
@@ -196,6 +208,9 @@ type bunchRefCache struct {
 	cache
 	updateMu     sync.Mutex // Updates read and replace an entire LevelDB bunch.
 	linearImport bool
+	ctx          context.Context
+	fail         context.CancelCauseFunc
+	onError      func(error)
 	buffer       idRefBunches
 	write        chan idRefBunches
 	addc         chan idRef
@@ -210,9 +225,6 @@ func newRefIndex(path string, opts *cacheOptions, createIfMissing bool) (*bunchR
 	if err != nil {
 		return nil, err
 	}
-	index.write = make(chan idRefBunches, 2)
-	index.buffer = make(idRefBunches, bufferSize)
-	index.addc = make(chan idRef, 1024)
 
 	return &index, nil
 }
@@ -255,44 +267,43 @@ func (index *bunchRefCache) getBunchID(id int64) int64 {
 	return id / 64
 }
 
-func (index *bunchRefCache) Flush() {
+func (index *bunchRefCache) Flush() error {
 	if index.linearImport {
-		// disable linear import flushes buffer
-		index.SetLinearImport(false)
-		index.SetLinearImport(true)
+		if err := index.SetLinearImport(false); err != nil {
+			return err
+		}
+		return index.SetLinearImport(true)
 	}
+	return nil
 }
 
-func (index *bunchRefCache) Close() {
-	if index.linearImport {
-		// disable linear import first to flush buffer
-		index.SetLinearImport(false)
-	}
-
+func (index *bunchRefCache) Close() error {
+	err := index.SetLinearImport(false)
 	index.cache.Close()
+	return err
 }
 
 func (index *bunchRefCache) Get(id int64) []int64 {
-	if index.linearImport {
-		panic("programming error: get not supported in linearImport mode")
-	}
-	keyBuf := idToKeyBuf(index.getBunchID(id))
-
-	data, err := index.db.Get(index.ro, keyBuf)
+	refs, err := index.GetRefs(id)
 	if err != nil {
 		panic(err)
 	}
+	return refs
+}
 
-	if data != nil {
-		idRefs := idRefsPool.get()
-		defer idRefsPool.release(idRefs)
-		for _, idRef := range binary.UnmarshalIDRefsBunch2(data, idRefs) {
-			if idRef.ID == id {
-				return idRef.Refs
-			}
-		}
+func (index *bunchRefCache) GetRefs(id int64) ([]int64, error) {
+	if index.linearImport {
+		panic("programming error: get not supported in linearImport mode")
 	}
-	return nil
+	bunch := idRefBunch{id: index.getBunchID(id), idRefs: idRefsPool.get()}
+	defer func() { idRefsPool.release(bunch.idRefs) }()
+	if err := index.readBunch(idToKeyBuf(bunch.id), &bunch); err != nil {
+		return nil, err
+	}
+	if entry := bunch.get(id); entry != nil {
+		return slices.Clone(entry.Refs), nil
+	}
+	return nil, nil
 }
 
 func (index *bunchRefCache) Add(id, ref int64) error {
@@ -301,7 +312,7 @@ func (index *bunchRefCache) Add(id, ref int64) error {
 }
 
 // addRefs takes ownership of ids so it can group them without reordering OSM elements.
-func (index *bunchRefCache) addRefs(ids []int64, ref int64) {
+func (index *bunchRefCache) addRefs(ids []int64, ref int64) error {
 	if !slices.IsSorted(ids) {
 		slices.Sort(ids)
 	}
@@ -313,19 +324,21 @@ func (index *bunchRefCache) addRefs(ids []int64, ref int64) {
 			end++
 		}
 		if err := index.addBunchRefs(&bunch, ids[:end], ref); err != nil {
-			log.Printf("[error] adding ref %d to bunch %d: %v", ref, bunch.id, err)
+			return fmt.Errorf("adding ref %d to %s: %w", ref, index.path, err)
 		}
 		ids = ids[end:]
 	}
+	return nil
 }
 
 func (index *bunchRefCache) readBunch(key []byte, bunch *idRefBunch) error {
-	data, err := index.db.Get(index.ro, key)
+	data, err := index.get(key)
 	if err != nil {
 		return err
 	}
 	if data != nil {
-		bunch.idRefs = binary.UnmarshalIDRefsBunch2(data, bunch.idRefs)
+		bunch.idRefs, err = binary.DecodeIDRefsBunch(data, bunch.idRefs)
+		return index.storeError("decoding index", err)
 	} else {
 		bunch.idRefs = bunch.idRefs[:0]
 	}
@@ -374,7 +387,7 @@ func (index *bunchRefCache) addBunchRefs(bunch *idRefBunch, ids []int64, ref int
 	}
 	data := binary.MarshalIDRefsBunch2(bunch.idRefs, bytePool.get())
 	defer bytePool.release(data)
-	return index.db.Put(index.wo, key, data)
+	return index.put(key, data)
 }
 
 func (index *bunchRefCache) DeleteRef(id, ref int64) error {
@@ -386,7 +399,7 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
-	data, err := index.db.Get(index.ro, keyBuf)
+	data, err := index.get(keyBuf)
 	if err != nil {
 		return err
 	}
@@ -394,7 +407,10 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 	if data != nil {
 		idRefs := idRefsPool.get()
 		defer idRefsPool.release(idRefs)
-		idRefs = binary.UnmarshalIDRefsBunch2(data, idRefs)
+		idRefs, err = binary.DecodeIDRefsBunch(data, idRefs)
+		if err != nil {
+			return index.storeError("decoding index", err)
+		}
 		idRefBunch := idRefBunch{index.getBunchID(id), idRefs}
 		idRef := idRefBunch.get(id)
 		if idRef != nil {
@@ -402,7 +418,7 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 			data := bytePool.get()
 			defer bytePool.release(data)
 			data = binary.MarshalIDRefsBunch2(idRefs, data)
-			return index.db.Put(index.wo, keyBuf, data)
+			return index.put(keyBuf, data)
 		}
 	}
 	return nil
@@ -417,7 +433,7 @@ func (index *bunchRefCache) Delete(id int64) error {
 
 	keyBuf := idToKeyBuf(index.getBunchID(id))
 
-	data, err := index.db.Get(index.ro, keyBuf)
+	data, err := index.get(keyBuf)
 	if err != nil {
 		return err
 	}
@@ -425,7 +441,10 @@ func (index *bunchRefCache) Delete(id int64) error {
 	if data != nil {
 		idRefs := idRefsPool.get()
 		defer idRefsPool.release(idRefs)
-		idRefs = binary.UnmarshalIDRefsBunch2(data, idRefs)
+		idRefs, err = binary.DecodeIDRefsBunch(data, idRefs)
+		if err != nil {
+			return index.storeError("decoding index", err)
+		}
 		idRefBunch := idRefBunch{index.getBunchID(id), idRefs}
 		idRef := idRefBunch.get(id)
 		if idRef != nil {
@@ -433,66 +452,90 @@ func (index *bunchRefCache) Delete(id int64) error {
 			data := bytePool.get()
 			defer bytePool.release(data)
 			data = binary.MarshalIDRefsBunch2(idRefs, data)
-			return index.db.Put(index.wo, keyBuf, data)
+			return index.put(keyBuf, data)
 		}
 	}
 	return nil
 }
 
-func (index *CoordsRefIndex) AddFromWay(way *osm.Way) {
+func (index *CoordsRefIndex) AddFromWay(way *osm.Way) error {
 	if index.linearImport {
 		for _, node := range way.Nodes {
-			index.addc <- idRef{id: node.ID, ref: way.ID}
+			select {
+			case index.addc <- idRef{id: node.ID, ref: way.ID}:
+			case <-index.ctx.Done():
+				return context.Cause(index.ctx)
+			}
 		}
-		return
+		return nil
 	}
 	ids := make([]int64, len(way.Nodes))
 	for i, node := range way.Nodes {
 		ids[i] = node.ID
 	}
-	index.addRefs(ids, way.ID)
+	return index.addRefs(ids, way.ID)
 }
 
-func (index *CoordsRefIndex) DeleteFromWay(way *osm.Way) {
+func (index *CoordsRefIndex) DeleteFromWay(way *osm.Way) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
 	for _, node := range way.Nodes {
-		index.DeleteRef(node.ID, way.ID)
+		if err := index.DeleteRef(node.ID, way.ID); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func (index *CoordsRelRefIndex) AddFromMembers(relID int64, members []osm.Member) {
-	index.addFromMembers(relID, members, osm.NodeMember)
+func (index *CoordsRelRefIndex) AddFromMembers(relID int64, members []osm.Member) error {
+	return index.addFromMembers(relID, members, osm.NodeMember)
 }
 
-func (index *WaysRefIndex) AddFromMembers(relID int64, members []osm.Member) {
-	index.addFromMembers(relID, members, osm.WayMember)
+func (index *WaysRefIndex) AddFromMembers(relID int64, members []osm.Member) error {
+	return index.addFromMembers(relID, members, osm.WayMember)
 }
 
-func (index *bunchRefCache) addFromMembers(relID int64, members []osm.Member, memberType osm.MemberType) {
+func (index *bunchRefCache) addFromMembers(relID int64, members []osm.Member, memberType osm.MemberType) error {
 	var ids []int64
 	for _, member := range members {
 		if member.Type != memberType {
 			continue
 		}
 		if index.linearImport {
-			index.addc <- idRef{id: member.ID, ref: relID}
+			select {
+			case index.addc <- idRef{id: member.ID, ref: relID}:
+			case <-index.ctx.Done():
+				return context.Cause(index.ctx)
+			}
 		} else {
 			ids = append(ids, member.ID)
 		}
 	}
-	index.addRefs(ids, relID)
+	return index.addRefs(ids, relID)
+}
+
+// StartLinearImport batches writes to the way and coordinate indexes. Workers
+// report their first write failure to the import, even if no more refs are added.
+func (c *DiffCache) StartLinearImport(onError func(error)) {
+	for _, index := range []*bunchRefCache{c.Ways.bunchRefCache, c.Coords.bunchRefCache} {
+		index.onError = onError
+		index.SetLinearImport(true)
+	}
 }
 
 // SetLinearImport optimizes the cache for write operations.
 // Get/Delete operations will panic during linear import.
-func (index *bunchRefCache) SetLinearImport(val bool) {
+func (index *bunchRefCache) SetLinearImport(val bool) error {
 	if val == index.linearImport {
 		// already in this mode
-		return
+		return nil
 	}
 	if val {
+		index.ctx, index.fail = context.WithCancelCause(context.Background())
+		index.write = make(chan idRefBunches, 2)
+		index.addc = make(chan idRef, 1024)
+		index.buffer = make(idRefBunches, bufferSize)
 		index.waitWrite.Add(1)
 		index.waitAdd.Add(1)
 
@@ -507,13 +550,23 @@ func (index *bunchRefCache) SetLinearImport(val bool) {
 		index.waitWrite.Wait()
 
 		index.linearImport = false
+		err := context.Cause(index.ctx)
+		index.fail(nil)
+		return err
 	}
+	return nil
 }
 
 func (index *bunchRefCache) writer() {
 	for buffer := range index.write {
+		if index.ctx.Err() != nil {
+			continue
+		}
 		if err := index.writeRefs(buffer); err != nil {
-			log.Println("[error] writing ref index:", err)
+			index.fail(err)
+			if index.onError != nil {
+				index.onError(err)
+			}
 		}
 	}
 	index.waitWrite.Done()
@@ -546,6 +599,7 @@ type loadBunchItem struct {
 type writeBunchItem struct {
 	bunchIDBuf []byte
 	data       []byte
+	err        error
 }
 
 func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
@@ -560,10 +614,8 @@ func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
 		wg.Go(func() {
 			for item := range loadc {
 				keyBuf := idToKeyBuf(item.bunchID)
-				putc <- writeBunchItem{
-					keyBuf,
-					index.loadMergeMarshal(keyBuf, item.bunch.idRefs),
-				}
+				data, err := index.loadMergeMarshal(keyBuf, item.bunch.idRefs)
+				putc <- writeBunchItem{keyBuf, data, err}
 			}
 		})
 	}
@@ -577,18 +629,27 @@ func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
 		close(putc)
 	}()
 
+	var firstErr error
 	for item := range putc {
+		if item.err != nil {
+			if firstErr == nil {
+				firstErr = item.err
+			}
+			continue
+		}
 		batch.Put(item.bunchIDBuf, item.data)
 		bytePool.release(item.data)
 	}
 
-	go func() {
-		for k := range idRefs {
-			delete(idRefs, k)
-		}
-		idRefBunchesPool <- idRefs
-	}()
-	return index.db.Write(index.wo, batch)
+	clear(idRefs)
+	select {
+	case idRefBunchesPool <- idRefs:
+	default:
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	return index.cache.write(batch)
 }
 
 func mergeBunch(bunch, newBunch []element.IDRefs) []element.IDRefs {
@@ -634,10 +695,10 @@ NextIDRef:
 
 // loadMergeMarshal loads an existing bunch, merges the IDRefs and
 // marshals the result again.
-func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.IDRefs) []byte {
-	data, err := index.db.Get(index.ro, keyBuf)
+func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.IDRefs) ([]byte, error) {
+	data, err := index.get(keyBuf)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 
 	var bunch []element.IDRefs
@@ -645,7 +706,10 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 	if data != nil {
 		bunch = idRefsPool.get()
 		defer idRefsPool.release(bunch)
-		bunch = binary.UnmarshalIDRefsBunch2(data, bunch)
+		bunch, err = binary.DecodeIDRefsBunch(data, bunch)
+		if err != nil {
+			return nil, index.storeError("decoding index", err)
+		}
 	}
 
 	if bunch == nil {
@@ -656,7 +720,7 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 
 	data = bytePool.get()
 	data = binary.MarshalIDRefsBunch2(bunch, data)
-	return data
+	return data, nil
 }
 
 // pools to reuse memory

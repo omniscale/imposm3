@@ -4,6 +4,8 @@ Package import_ provides the import sub command initial imports.
 package import_
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,14 +25,34 @@ import (
 )
 
 func Import(importOpts config.Import) {
+	if err := runImport(importOpts); err != nil {
+		log.Fatal("[error] ", err)
+	}
+}
+
+func runImport(importOpts config.Import) (retErr error) {
 	baseOpts := importOpts.Base
 
+	var initialState *state.DiffState
+	// Publish the initial checkpoint only once all resources have closed successfully.
+	defer func() {
+		if retErr != nil || initialState == nil {
+			return
+		}
+		path := filepath.Join(baseOpts.DiffDir, update.LastStateFilename)
+		if err := os.MkdirAll(baseOpts.DiffDir, 0755); err != nil {
+			retErr = fmt.Errorf("creating checkpoint directory: %w", err)
+		} else if err := state.WriteFile(path, initialState); err != nil {
+			retErr = fmt.Errorf("writing checkpoint %s: %w", path, err)
+		}
+	}()
+
 	if (importOpts.Write || importOpts.Read != "") && (importOpts.RevertDeploy || importOpts.RemoveBackup) {
-		log.Fatal("-revertdeploy and -removebackup not compatible with -read/-write")
+		return errors.New("-revertdeploy and -removebackup not compatible with -read/-write")
 	}
 
 	if importOpts.RevertDeploy && (importOpts.RemoveBackup || importOpts.DeployProduction) {
-		log.Fatal("-revertdeploy not compatible with -deployproduction/-removebackup")
+		return errors.New("-revertdeploy not compatible with -deployproduction/-removebackup")
 	}
 
 	var geometryLimiter *limit.Limiter
@@ -43,7 +65,7 @@ func Import(importOpts config.Import) {
 			baseOpts.Srid,
 		)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		defer geometryLimiter.Close()
 		step()
@@ -51,7 +73,7 @@ func Import(importOpts config.Import) {
 
 	tagmapping, err := mapping.FromFile(baseOpts.MappingFile)
 	if err != nil {
-		log.Fatal("[error] reading mapping file: ", err)
+		return fmt.Errorf("reading mapping file: %w", err)
 	}
 	defer tagmapping.Close()
 
@@ -59,7 +81,7 @@ func Import(importOpts config.Import) {
 
 	if importOpts.Write || importOpts.DeployProduction || importOpts.RevertDeploy || importOpts.RemoveBackup || importOpts.Optimize {
 		if baseOpts.Connection == "" {
-			log.Fatal("[error] missing connection option in configuration")
+			return errors.New("missing connection option in configuration")
 		}
 		conf := database.Config{
 			ConnectionParams: baseOpts.Connection,
@@ -70,9 +92,13 @@ func Import(importOpts config.Import) {
 		}
 		db, err = database.Open(conf, &tagmapping.Conf)
 		if err != nil {
-			log.Fatal("[error] opening database: ", err)
+			return fmt.Errorf("opening database: %w", err)
 		}
-		defer db.Close()
+		defer func() {
+			if err := db.Close(); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("closing database: %w", err))
+			}
+		}()
 	}
 
 	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
@@ -90,19 +116,13 @@ func Import(importOpts config.Import) {
 
 		elementCounts, err = readPbf(importOpts, osmCache, tagmapping, readLimiter)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		step()
 		if importOpts.Diff {
-			diffstate, err := estimateFromPBF(importOpts.Read, baseOpts.DiffStateBefore, baseOpts.ReplicationURL, baseOpts.ReplicationInterval)
+			initialState, err = estimateFromPBF(importOpts.Read, baseOpts.DiffStateBefore, baseOpts.ReplicationURL, baseOpts.ReplicationInterval)
 			if err != nil {
-				log.Println("[error] parsing diff state form PBF", err)
-			} else if diffstate != nil {
-				os.MkdirAll(baseOpts.DiffDir, 0755)
-				err := state.WriteFile(filepath.Join(baseOpts.DiffDir, update.LastStateFilename), diffstate)
-				if err != nil {
-					log.Println("[error] writing last.state.txt: ", err)
-				}
+				return fmt.Errorf("estimating checkpoint for %s: %w", importOpts.Read, err)
 			}
 		}
 	}
@@ -111,15 +131,22 @@ func Import(importOpts config.Import) {
 		importFinished := log.Step("Importing OSM data")
 		writeFinished := log.Step("Writing OSM data")
 		if err := osmCache.OpenExisting(); err != nil {
-			log.Fatal("[error] opening OSM cache: ", err)
+			return fmt.Errorf("opening OSM cache: %w", err)
 		}
+		defer func() { retErr = errors.Join(retErr, osmCache.Close()) }()
 		progress := stats.NewStatsReporterWithEstimate(elementCounts)
+		defer progress.Stop()
 
 		err = db.Init()
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
+		ctx, fail := context.WithCancelCause(context.Background())
+		defer fail(nil)
+		if reporter, ok := db.(interface{ SetErrorHandler(func(error)) }); ok {
+			reporter.SetErrorHandler(fail)
+		}
 		bulkDb, ok := db.(database.BulkBeginner)
 		if ok {
 			err = bulkDb.BeginBulk()
@@ -127,27 +154,33 @@ func Import(importOpts config.Import) {
 			err = db.Begin()
 		}
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
+		transactionOpen := true
+		defer func() {
+			if transactionOpen {
+				retErr = errors.Join(retErr, db.Abort())
+			}
+		}()
 		var diffCache *cache.DiffCache
 		if importOpts.Diff {
 			diffCache = cache.NewDiffCache(baseOpts.CacheDir)
 			if err = diffCache.Remove(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 			if err = diffCache.Open(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		}
 
 		if diffCache != nil {
-			diffCache.Coords.SetLinearImport(true)
-			diffCache.Ways.SetLinearImport(true)
+			defer func() { retErr = errors.Join(retErr, diffCache.Close()) }()
+			diffCache.StartLinearImport(fail)
 		}
 		osmCache.Coords.SetReadOnly(true)
 
-		relations := osmCache.Relations.Iter()
+		relations := osmCache.Relations.IterContext(ctx, fail)
 		relWriter := writer.NewRelationWriter(osmCache, diffCache,
 			tagmapping.Conf.SingleIDSpace,
 			relations,
@@ -159,11 +192,13 @@ func Import(importOpts config.Import) {
 		)
 		relWriter.SetLimiter(geometryLimiter)
 		relWriter.EnableConcurrent()
-		relWriter.Start()
-		relWriter.Wait() // blocks till the Relations.Iter() finishes
+		relWriter.StartContext(ctx, fail)
+		if err := relWriter.Wait(); err != nil {
+			return err
+		}
 		osmCache.Relations.Close()
 
-		ways := osmCache.Ways.Iter()
+		ways := osmCache.Ways.IterContext(ctx, fail)
 		wayWriter := writer.NewWayWriter(osmCache, diffCache,
 			tagmapping.Conf.SingleIDSpace,
 			ways, db,
@@ -174,11 +209,13 @@ func Import(importOpts config.Import) {
 		)
 		wayWriter.SetLimiter(geometryLimiter)
 		wayWriter.EnableConcurrent()
-		wayWriter.Start()
-		wayWriter.Wait() // blocks till the Ways.Iter() finishes
+		wayWriter.StartContext(ctx, fail)
+		if err := wayWriter.Wait(); err != nil {
+			return err
+		}
 		osmCache.Ways.Close()
 
-		nodes := osmCache.Nodes.Iter()
+		nodes := osmCache.Nodes.IterContext(ctx, fail)
 		nodeWriter := writer.NewNodeWriter(osmCache, nodes, db,
 			progress,
 			tagmapping.PointMatcher,
@@ -186,49 +223,54 @@ func Import(importOpts config.Import) {
 		)
 		nodeWriter.SetLimiter(geometryLimiter)
 		nodeWriter.EnableConcurrent()
-		nodeWriter.Start()
-		nodeWriter.Wait() // blocks till the Nodes.Iter() finishes
-		osmCache.Close()
-
+		nodeWriter.StartContext(ctx, fail)
+		if err := nodeWriter.Wait(); err != nil {
+			return err
+		}
+		if err := osmCache.Close(); err != nil {
+			return err
+		}
+		if diffCache != nil {
+			if err := diffCache.Close(); err != nil {
+				return err
+			}
+		}
 		err = db.End()
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
+		transactionOpen = false
 		progress.Stop()
-
-		if importOpts.Diff {
-			diffCache.Close()
-		}
 
 		writeFinished()
 
 		if db, ok := db.(database.Generalizer); ok {
 			if err := db.Generalize(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not generalizeable")
+			return errors.New("database not generalizeable")
 		}
 
 		// Optimize before creating indices.
 		if importOpts.Optimize {
 			if db, ok := db.(database.Optimizer); ok {
 				if err := db.Optimize(); err != nil {
-					log.Fatal(err)
+					return err
 				}
 			} else {
-				log.Fatal("database not optimizable")
+				return errors.New("database not optimizable")
 			}
 		}
 
 		// Create indices in finisher.
 		if db, ok := db.(database.Finisher); ok {
 			if err := db.Finish(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not finishable")
+			return errors.New("database not finishable")
 		}
 		importFinished()
 	}
@@ -236,45 +278,45 @@ func Import(importOpts config.Import) {
 	if importOpts.Optimize && !importOpts.Write { // Optimize already called in Write.
 		if db, ok := db.(database.Optimizer); ok {
 			if err := db.Optimize(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not optimizable")
+			return errors.New("database not optimizable")
 		}
 	}
 
 	if importOpts.DeployProduction {
 		if db, ok := db.(database.Deployer); ok {
 			if err := db.Deploy(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not deployable")
+			return errors.New("database not deployable")
 		}
 	}
 
 	if importOpts.RevertDeploy {
 		if db, ok := db.(database.Deployer); ok {
 			if err := db.RevertDeploy(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not deployable")
+			return errors.New("database not deployable")
 		}
 	}
 
 	if importOpts.RemoveBackup {
 		if db, ok := db.(database.Deployer); ok {
 			if err := db.RemoveBackup(); err != nil {
-				log.Fatal(err)
+				return err
 			}
 		} else {
-			log.Fatal("database not deployable")
+			return errors.New("database not deployable")
 		}
 	}
 
 	step()
-
+	return nil
 }
 
 func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.Mapping, limiter *limit.Limiter) (*stats.ElementCounts, error) {
@@ -298,10 +340,9 @@ func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.M
 	progress := stats.NewStatsReporter()
 	if err := reader.ReadPbfWithCache(opts.Read, openCache, progress, tagmapping, limiter); err != nil {
 		progress.Stop()
-		return nil, err
+		return nil, errors.Join(err, osmCache.Close())
 	}
 	osmCache.Coords.SetLinearImport(false)
 	counts := progress.Stop()
-	osmCache.Close()
-	return counts, nil
+	return counts, osmCache.Close()
 }

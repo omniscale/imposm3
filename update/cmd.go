@@ -1,6 +1,8 @@
 package update
 
 import (
+	"database/sql"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -49,9 +51,10 @@ func Run(baseOpts config.Base) {
 		log.SetMinLevel(log.LInfo)
 	}
 
-	s, err := diffstate.ParseFile(filepath.Join(baseOpts.DiffDir, LastStateFilename))
+	path := filepath.Join(baseOpts.DiffDir, LastStateFilename)
+	s, err := diffstate.ParseFile(path)
 	if err != nil {
-		log.Fatal("[fatal] Unable to read last.state.txt:", err)
+		log.Fatalf("[fatal] reading checkpoint %s: %v", path, err)
 	}
 	replicationURL := baseOpts.ReplicationURL
 	if replicationURL == "" {
@@ -69,15 +72,14 @@ func Run(baseOpts config.Base) {
 		s.Sequence+1,
 		baseOpts.ReplicationInterval,
 	)
-	nextSeq := downloader.Sequences()
-	defer downloader.Stop()
-
-	if err := diffImportLoop(baseOpts, nextSeq); err != nil {
+	err = diffImportLoop(baseOpts, downloader.Sequences())
+	downloader.Stop()
+	if err != nil {
 		log.Fatalf("[error] Importing diffs: %v", err)
 	}
 }
 
-func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) error {
+func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) (retErr error) {
 	var geometryLimiter *limit.Limiter
 	if baseOpts.LimitTo != "" {
 		var err error
@@ -98,15 +100,16 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 	if err := osmCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening OSM cache")
 	}
-	defer osmCache.Close()
+	defer func() { retErr = stderrors.Join(retErr, osmCache.Close()) }()
 
 	diffCache := cache.NewDiffCache(baseOpts.CacheDir)
 	if err := diffCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening diff cache")
 	}
-	defer diffCache.Close()
+	defer func() { retErr = stderrors.Join(retErr, diffCache.Close()) }()
 
 	sigc := make(chan os.Signal, 1)
+	defer signal.Stop(sigc)
 	signal.Notify(sigc, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 
 	var tilelist *expire.TileList
@@ -116,7 +119,7 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 
 	tagmapping, err := mapping.FromFile(baseOpts.MappingFile)
 	if err != nil {
-		log.Fatalf("[fatal] reading tagmapping: %v", err)
+		return errors.Wrap(err, "reading tagmapping")
 	}
 	defer tagmapping.Close()
 
@@ -130,13 +133,13 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 	}
 	db, err := database.Open(dbConf, &tagmapping.Conf)
 	if err != nil {
-		log.Fatalf("[fatal] unable to open database: %v", err)
+		return errors.Wrap(err, "unable to open database")
 	}
-	defer db.Close()
-
-	if err := db.Begin(); err != nil {
-		log.Fatalf("[fatal] unable to start transaction: %v", err)
-	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			retErr = stderrors.Join(retErr, errors.Wrap(err, "closing database"))
+		}
+	}()
 
 	u := updater{
 		baseOpts:       baseOpts,
@@ -151,17 +154,21 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) e
 
 		sigc: sigc,
 	}
-	defer u.shutdown()
+	defer func() {
+		if err := db.Abort(); err != nil && !stderrors.Is(err, sql.ErrTxDone) {
+			retErr = stderrors.Join(retErr, errors.Wrap(err, "rolling back update transaction"))
+		}
+	}()
 
 	if err := u.importLoop(nextSeq); err != nil {
 		return err
 	}
 
+	last := u.lastDiff
 	if err := u.flush(); err != nil {
-		return err
+		return errors.Wrapf(err, "finishing diff %d (%s)", last.Sequence, last.Filename)
 	}
 	return nil
-
 }
 
 var StopImport = errors.New("STOP")
@@ -195,37 +202,24 @@ func (u *updater) flush() error {
 	if u.tilelist != nil {
 		err := u.tilelist.Flush()
 		if err != nil {
-			log.Println("[error] Writing tile expire list", err)
+			return errors.Wrap(err, "writing tile expiry list")
 		}
 	}
 	if err := u.db.End(); err != nil {
 		return errors.Wrapf(err, "unable to commit transaction")
 	}
-	if err := u.db.Begin(); err != nil {
-		return errors.Wrapf(err, "unable to start transaction")
-	}
 	if err := u.osmCache.Coords.Flush(); err != nil {
 		return errors.Wrapf(err, "flushing coords cache")
 	}
-	u.diffCache.Flush()
+	if err := u.diffCache.Flush(); err != nil {
+		return errors.Wrap(err, "flushing reverse indexes")
+	}
 
 	var lastStateFile = filepath.Join(u.baseOpts.DiffDir, LastStateFilename)
 	if err := markImported(u.lastDiff, lastStateFile); err != nil {
-		log.Println("[error] Unable to write last state:", err)
+		return errors.Wrapf(err, "writing checkpoint %s", lastStateFile)
 	}
 
-	return nil
-}
-
-func (u *updater) shutdown() error {
-	u.osmCache.Close()
-	u.diffCache.Close()
-	if err := u.db.Abort(); err != nil {
-		return err
-	}
-	if err := u.db.Close(); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -245,6 +239,19 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 				return nil
 			}
 
+			// The downloader can hand us an unreadable replication state with a zero timestamp.
+			if seq.StateFilename != "" {
+				state, err := diffstate.ParseFile(seq.StateFilename)
+				if err != nil {
+					return errors.Wrapf(err, "reading state %s for diff #%d", seq.StateFilename, seq.Sequence)
+				}
+				seq.Time = state.Time
+			}
+			if u.lastDiff.Filename == "" {
+				if err := u.db.Begin(); err != nil {
+					return errors.Wrapf(err, "starting transaction for diff %d (%s)", seq.Sequence, seq.Filename)
+				}
+			}
 			u.lastDiff = seq // for last.state.txt update in Flush
 			if err := u.importDiff(seq); err != nil {
 				return err
@@ -271,59 +278,25 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 	}
 	defer log.Step(fmt.Sprintf("Importing %s", logName))()
 
-	exp := newExpBackoff(2*time.Second, 5*time.Minute)
-
 	var exptiles expire.Expireor
 	if u.tilelist != nil {
 		exptiles = u.tilelist
 	}
-
-	var err error
-	for {
-		if err != nil {
-			// previous loop failed, reconnect DB
-			u.db.Abort()
-			err = u.db.Begin()
-		}
-
-		if err == nil {
-			err = importDiffFile(seq.Filename, u.db,
-				u.tagmapping, u.baseOpts.Srid, u.geometryLimiter, exptiles,
-				u.osmCache, u.diffCache,
-			)
-		}
-
-		if err != nil {
-			// import or db.Begin failed
-			if u.commitEachDiff {
-				// we can retry if we commited the previous import
-				log.Printf("[error] Importing %s: %v", logName, err)
-				log.Println("[info] Retrying in", exp.Duration())
-				select {
-				case <-u.sigc:
-					log.Println("[info] Exiting. (SIGTERM/SIGINT/SIGHUP)")
-					return StopImport
-				case <-exp.Wait():
-				}
-				continue
-			} else {
-				return err
-			}
-		}
-
-		if seq.Latest || u.commitEachDiff {
-			if err := u.flush(); err != nil {
-				return err
-			}
-		}
-		return nil
+	if err := importDiffFile(seq.Filename, u.db, u.tagmapping, u.baseOpts.Srid, u.geometryLimiter, exptiles, u.osmCache, u.diffCache); err != nil {
+		return errors.Wrapf(err, "importing diff %s (%s)", logName, seq.Filename)
 	}
+	if seq.Latest || u.commitEachDiff {
+		if err := u.flush(); err != nil {
+			return errors.Wrapf(err, "finishing diff %s (%s)", logName, seq.Filename)
+		}
+	}
+	return nil
 }
 
 func sequenceFromFiles(files []string, lastStateFile string, force bool) (<-chan replication.Sequence, error) {
 	lastState, err := diffstate.ParseFile(lastStateFile)
-	if err != nil && !force {
-		log.Printf("[info] Unable to read last state, will not check if already imported: %v", err)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, errors.Wrapf(err, "reading checkpoint %s", lastStateFile)
 	}
 
 	c := make(chan replication.Sequence, len(files))
@@ -375,6 +348,8 @@ func markImported(seq replication.Sequence, lastStateFile string) error {
 	lastState, err := diffstate.ParseFile(lastStateFile)
 	if err == nil {
 		state.URL = lastState.URL
+	} else if !os.IsNotExist(err) {
+		return errors.Wrapf(err, "reading checkpoint %s", lastStateFile)
 	}
 
 	err = diffstate.WriteFile(lastStateFile, state)
@@ -382,28 +357,4 @@ func markImported(seq replication.Sequence, lastStateFile string) error {
 		return errors.Wrapf(err, "unable to write last state")
 	}
 	return nil
-}
-
-type expBackoff struct {
-	current time.Duration
-	min     time.Duration
-	max     time.Duration
-}
-
-func newExpBackoff(min, max time.Duration) *expBackoff {
-	return &expBackoff{min, min, max}
-}
-
-func (eb *expBackoff) Duration() time.Duration {
-	return eb.current
-}
-
-func (eb *expBackoff) Wait() <-chan time.Time {
-	timer := time.After(eb.current)
-	eb.current = min(eb.current*2, eb.max)
-	return timer
-}
-
-func (eb *expBackoff) Reset() {
-	eb.current = eb.min
 }

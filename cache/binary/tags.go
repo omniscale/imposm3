@@ -15,6 +15,7 @@ package binary
 // etc.) are converted to a single ASCII control char (0x01-0x1f)
 
 import (
+	"fmt"
 	"unicode/utf8"
 
 	osm "github.com/omniscale/go-osm"
@@ -68,14 +69,17 @@ func addCommonKey(key string) {
 	nextKeyCodePoint++
 }
 
-func tagsFromArray(arr []string) osm.Tags {
+func tagsFromArray(arr []string) (osm.Tags, error) {
 	if len(arr) == 0 {
-		return osm.Tags{}
+		return osm.Tags{}, nil
 	}
 	result := make(osm.Tags)
 	for i := 0; i < len(arr); i++ {
 		if r, size := utf8.DecodeRuneInString(arr[i]); size >= 3 {
 			if r == escapeRune {
+				if i+1 >= len(arr) {
+					return nil, fmt.Errorf("missing escaped tag value")
+				}
 				// remove escape rune
 				result[arr[i][size:]] = arr[i+1]
 				i++
@@ -84,7 +88,7 @@ func tagsFromArray(arr []string) osm.Tags {
 				codepoint(r) < nextCodePoint {
 				tag, ok := codePointToTag[codepoint(r)]
 				if !ok {
-					panic("missing tag for codepoint")
+					return nil, fmt.Errorf("missing tag for codepoint")
 				}
 				result[tag.Key] = tag.Value
 				continue
@@ -94,15 +98,12 @@ func tagsFromArray(arr []string) osm.Tags {
 			continue
 		}
 		if len(arr) <= i+1 {
-			// notify users affected by #112
-			// TODO remove check in the future to avoid misleading message
-			// if a similar issue shows up
-			panic("Internal cache corrupt, see: https://github.com/omniscale/imposm3/issues/122")
+			return nil, fmt.Errorf("corrupt cached tag: missing value (see issue 122)")
 		}
 		result[arr[i]] = arr[i+1]
 		i++
 	}
-	return result
+	return result, nil
 }
 
 func tagsAsArray(tags osm.Tags) []string {

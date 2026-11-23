@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/omniscale/go-osm"
+	"github.com/omniscale/go-osm/parser/pbf/internal/osmpbf"
 )
 
 type Config struct {
@@ -69,13 +70,13 @@ type Config struct {
 }
 
 type Parser struct {
-	conf    Config
-	r       io.Reader
-	header  *Header
-	wg      sync.WaitGroup
-	waySync *barrier
-	relSync *barrier
-	err     error
+	conf      Config
+	r         io.Reader
+	header    *Header
+	waySync   *barrier
+	relSync   *barrier
+	closeOnce sync.Once
+	err       error
 }
 
 // New creates a new PBF parser for the provided input. Config specifies the destinations for the parsed elements.
@@ -123,20 +124,22 @@ func (p *Parser) Error() error {
 // into the channels provided to the Parsers Config.
 // Context can be used to cancel the parsing.
 func (p *Parser) Parse(ctx context.Context) (err error) {
-	if p.err != nil {
-		return err
+	if !p.conf.KeepOpen {
+		defer p.closeOnce.Do(p.closeOutputs)
 	}
-
+	if p.err != nil {
+		return p.err
+	}
 	defer func() {
-		if err != nil {
-			p.err = err
-		}
+		p.err = err
 	}()
 	if p.header == nil {
 		if err := p.parseHeader(); err != nil {
 			return err
 		}
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	wg := sync.WaitGroup{}
 	blocks := make(chan []byte)
 
@@ -144,7 +147,10 @@ func (p *Parser) Parse(ctx context.Context) (err error) {
 		wg.Add(1)
 		go func() {
 			for block := range blocks {
-				p.parseBlock(block)
+				if err := p.parseBlock(ctx, block); err != nil {
+					cancel(err)
+					break
+				}
 			}
 			if p.waySync != nil {
 				p.waySync.doneWait()
@@ -157,22 +163,21 @@ func (p *Parser) Parse(ctx context.Context) (err error) {
 	}
 
 read:
-	for {
+	for ctx.Err() == nil {
 		header, data, err := nextBlock(p.r)
 		if err == io.EOF {
 			break read
 		}
 		if err != nil {
-			close(blocks)
-			return fmt.Errorf("parsing next block: %w", err)
+			cancel(fmt.Errorf("parsing next block: %w", err))
+			break
 		}
 		if header.GetType() != "OSMData" {
-			close(blocks)
-			return errors.New("next block not of type OSMData but " + header.GetType())
+			cancel(errors.New("next block not of type OSMData but " + header.GetType()))
+			break
 		}
 		select {
 		case <-ctx.Done():
-			fmt.Println("done")
 			break read
 		case blocks <- data:
 		}
@@ -181,22 +186,22 @@ read:
 	close(blocks)
 	wg.Wait()
 
-	if !p.conf.KeepOpen {
-		if p.conf.Coords != nil {
-			close(p.conf.Coords)
-		}
-		if p.conf.Nodes != nil {
-			close(p.conf.Nodes)
-		}
-		if p.conf.Ways != nil {
-			close(p.conf.Ways)
-		}
-		if p.conf.Relations != nil {
-			close(p.conf.Relations)
-		}
-	}
+	return context.Cause(ctx)
+}
 
-	return ctx.Err()
+func (p *Parser) closeOutputs() {
+	if p.conf.Coords != nil {
+		close(p.conf.Coords)
+	}
+	if p.conf.Nodes != nil {
+		close(p.conf.Nodes)
+	}
+	if p.conf.Ways != nil {
+		close(p.conf.Ways)
+	}
+	if p.conf.Relations != nil {
+		close(p.conf.Relations)
+	}
 }
 
 func (p *Parser) parseHeader() error {
@@ -208,55 +213,90 @@ func (p *Parser) parseHeader() error {
 	return err
 }
 
-func (p *Parser) parseBlock(blob []byte) error {
+type elements struct {
+	coords, nodes []osm.Node
+	ways          []osm.Way
+	relations     []osm.Relation
+}
+
+// The compact arrays and string-table indices come from the file. Convert
+// invalid indices to a parse error at the decoding boundary, outside callbacks.
+func (p *Parser) decodeGroup(group *osmpbf.PrimitiveGroup, block *osmpbf.PrimitiveBlock, strings stringTable) (e elements, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if re, ok := v.(runtime.Error); ok {
+				err = fmt.Errorf("invalid primitive group: %w", re)
+			} else {
+				panic(v)
+			}
+		}
+	}()
+	if p.conf.Coords != nil || p.conf.Nodes != nil {
+		if dense := group.GetDense(); dense != nil {
+			e.coords, e.nodes = readDenseNodes(dense, block, strings, p.conf.Coords == nil, p.conf.IncludeMetadata)
+		}
+		if len(group.Nodes) > 0 {
+			coords, nodes := readNodes(group.Nodes, block, strings, p.conf.Coords == nil, p.conf.IncludeMetadata)
+			if group.GetDense() == nil {
+				e.coords, e.nodes = coords, nodes
+			} else {
+				e.coords = append(e.coords, coords...)
+				e.nodes = append(e.nodes, nodes...)
+			}
+		}
+	}
+	if len(group.Ways) > 0 && p.conf.Ways != nil {
+		e.ways = readWays(group.Ways, block, strings, p.conf.IncludeMetadata)
+	}
+	if len(group.Relations) > 0 && p.conf.Relations != nil {
+		e.relations = readRelations(group.Relations, block, strings, p.conf.IncludeMetadata)
+	}
+	return e, nil
+}
+
+func send[T any](ctx context.Context, ch chan []T, elems []T) error {
+	if ch == nil || len(elems) == 0 {
+		return nil
+	}
+	select {
+	case ch <- elems:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+func (p *Parser) parseBlock(ctx context.Context, blob []byte) error {
 	block, err := decodePrimitiveBlock(blob)
 	if err != nil {
 		return err
 	}
-	stringtable := newStringTable(block.GetStringtable())
-
+	if block.GetStringtable() == nil {
+		return errors.New("missing PBF string table")
+	}
+	strings := newStringTable(block.GetStringtable())
 	for _, group := range block.Primitivegroup {
-		if p.conf.Coords != nil || p.conf.Nodes != nil {
-			dense := group.GetDense()
-			if dense != nil {
-				parsedCoords, parsedNodes := readDenseNodes(dense, block, stringtable, p.conf.Coords == nil, p.conf.IncludeMetadata)
-				if len(parsedCoords) > 0 && p.conf.Coords != nil {
-					p.conf.Coords <- parsedCoords
-				}
-				if len(parsedNodes) > 0 && p.conf.Nodes != nil {
-					p.conf.Nodes <- parsedNodes
-				}
-			}
-			if len(group.Nodes) > 0 {
-				parsedCoords, parsedNodes := readNodes(group.Nodes, block, stringtable, p.conf.Coords == nil, p.conf.IncludeMetadata)
-				if len(parsedCoords) > 0 && p.conf.Coords != nil {
-					p.conf.Coords <- parsedCoords
-				}
-				if len(parsedNodes) > 0 && p.conf.Nodes != nil {
-					p.conf.Nodes <- parsedNodes
-				}
-			}
+		e, err := p.decodeGroup(group, block, strings)
+		if err != nil {
+			return err
 		}
-		if len(group.Ways) > 0 && p.conf.Ways != nil {
-			parsedWays := readWays(group.Ways, block, stringtable, p.conf.IncludeMetadata)
-			if len(parsedWays) > 0 {
-				if p.waySync != nil {
-					p.waySync.doneWait()
-				}
-				p.conf.Ways <- parsedWays
-			}
+		if err := send(ctx, p.conf.Coords, e.coords); err != nil {
+			return err
 		}
-		if len(group.Relations) > 0 && p.conf.Relations != nil {
-			parsedRelations := readRelations(group.Relations, block, stringtable, p.conf.IncludeMetadata)
-			if len(parsedRelations) > 0 {
-				if p.waySync != nil {
-					p.waySync.doneWait()
-				}
-				if p.relSync != nil {
-					p.relSync.doneWait()
-				}
-				p.conf.Relations <- parsedRelations
-			}
+		if err := send(ctx, p.conf.Nodes, e.nodes); err != nil {
+			return err
+		}
+		if p.waySync != nil && (len(e.ways) > 0 || len(e.relations) > 0) {
+			p.waySync.doneWait()
+		}
+		if err := send(ctx, p.conf.Ways, e.ways); err != nil {
+			return err
+		}
+		if p.relSync != nil && len(e.relations) > 0 {
+			p.relSync.doneWait()
+		}
+		if err := send(ctx, p.conf.Relations, e.relations); err != nil {
+			return err
 		}
 	}
 	return nil

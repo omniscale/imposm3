@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	bin "encoding/binary"
 	"errors"
 	"fmt"
@@ -26,9 +27,10 @@ type OSMCache struct {
 	opened    bool
 }
 
-func (c *OSMCache) Close() {
+func (c *OSMCache) Close() error {
+	var err error
 	if c.Coords != nil {
-		c.Coords.Close()
+		err = c.Coords.Close()
 		c.Coords = nil
 	}
 	if c.Nodes != nil {
@@ -43,6 +45,8 @@ func (c *OSMCache) Close() {
 		c.Relations.Close()
 		c.Relations = nil
 	}
+	c.opened = false
+	return err
 }
 
 func NewOSMCache(dir string) *OSMCache {
@@ -111,7 +115,9 @@ func (c *OSMCache) Exists() bool {
 
 func (c *OSMCache) Remove() error {
 	if c.opened {
-		c.Close()
+		if err := c.Close(); err != nil {
+			return err
+		}
 	}
 	if err := os.RemoveAll(filepath.Join(c.dir, "coords")); err != nil {
 		return err
@@ -160,6 +166,7 @@ func (c *OSMCache) FirstMemberIsCached(members []osm.Member) (bool, error) {
 }
 
 type cache struct {
+	path    string
 	db      *levigo.DB
 	options *cacheOptions
 	cache   *levigo.Cache
@@ -177,6 +184,7 @@ func (c *cache) open(path string, createIfMissing bool) error {
 			return err
 		}
 	}
+	c.path = path
 	opts := levigo.NewOptions()
 	defer opts.Close()
 	opts.SetCreateIfMissing(createIfMissing)
@@ -241,4 +249,64 @@ func (c *cache) Close() {
 		c.cache.Close()
 		c.cache = nil
 	}
+}
+
+func (c *cache) storeError(op string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", op, c.path, err)
+	}
+	return nil
+}
+
+func (c *cache) get(key []byte) ([]byte, error) {
+	data, err := c.db.Get(c.ro, key)
+	return data, c.storeError("reading", err)
+}
+
+func (c *cache) put(key, data []byte) error {
+	return c.storeError("writing", c.db.Put(c.wo, key, data))
+}
+
+func (c *cache) delete(key []byte) error {
+	return c.storeError("deleting from", c.db.Delete(c.wo, key))
+}
+
+func (c *cache) write(batch *levigo.WriteBatch) error {
+	return c.storeError("writing batch to", c.db.Write(c.wo, batch))
+}
+
+// iterate closes the iterator before its output, so writers can safely close the store after draining it.
+func iterate[T any](ctx context.Context, fail func(error), c *cache, capacity int, decode func([]byte) (*T, error), setID func(*T, int64)) chan *T {
+	out := make(chan *T, capacity)
+	go func() {
+		defer close(out)
+		ro := levigo.NewReadOptions()
+		defer ro.Close()
+		ro.SetFillCache(false)
+		it := c.db.NewIterator(ro)
+		defer it.Close()
+		for it.SeekToFirst(); it.Valid() && ctx.Err() == nil; it.Next() {
+			key := it.Key()
+			if len(key) != 8 {
+				fail(fmt.Errorf("iterating %s: invalid element key length %d", c.path, len(key)))
+				return
+			}
+			id := idFromKeyBuf(key)
+			elem, err := decode(it.Value())
+			if err != nil {
+				fail(fmt.Errorf("decoding %s element %d: %w", c.path, id, err))
+				return
+			}
+			setID(elem, id)
+			select {
+			case out <- elem:
+			case <-ctx.Done():
+				return
+			}
+		}
+		if err := it.GetError(); err != nil {
+			fail(c.storeError("iterating", err))
+		}
+	}()
+	return out
 }

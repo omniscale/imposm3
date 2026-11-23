@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"sync"
 
 	osm "github.com/omniscale/go-osm"
@@ -9,7 +10,7 @@ import (
 	"github.com/omniscale/imposm3/expire"
 	geomp "github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
-	"github.com/omniscale/imposm3/log"
+
 	"github.com/omniscale/imposm3/mapping"
 	"github.com/omniscale/imposm3/stats"
 )
@@ -49,6 +50,9 @@ func (nw *NodeWriter) loop() {
 	defer geos.Finish()
 
 	for n := range nw.nodes {
+		if nw.ctx.Err() != nil {
+			continue
+		}
 		nw.progress.AddNodes(1)
 		matches := nw.pointMatcher.MatchNode(n)
 		if len(matches) == 0 {
@@ -57,9 +61,7 @@ func (nw *NodeWriter) loop() {
 		nw.NodeToSrid(n)
 		inserted, err := nw.buildAndInsert(geos, n, matches)
 		if err != nil {
-			if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
-				log.Println("[warn]: ", err)
-			}
+			nw.fail(fmt.Errorf("writing nodes: %w", err))
 			continue
 		}
 		if inserted && nw.expireor != nil {
@@ -71,20 +73,27 @@ func (nw *NodeWriter) loop() {
 func (nw *NodeWriter) buildAndInsert(g *geos.Geos, n *osm.Node, matches []mapping.Match) (bool, error) {
 	point, err := geomp.Point(g, *n)
 	if err != nil {
-		return false, err
+		nw.progress.InvalidGeometry()
+		logInvalidGeometry(err)
+		return false, nil
 	}
 	defer g.Destroy(point)
 	geom, err := geomp.AsGeomElement(g, point)
 	if err != nil {
-		return false, err
+		nw.progress.InvalidGeometry()
+		logInvalidGeometry(err)
+		return false, nil
 	}
 	if nw.limiter != nil {
 		parts, err := nw.limiter.ClipWithContext(g, point)
 		if err != nil {
-			return false, err
+			nw.progress.InvalidGeometry()
+			logInvalidGeometry(err)
+			return false, nil
 		}
 		destroyClippedParts(g, point, parts)
 		if len(parts) == 0 {
+			nw.progress.OutsideLimit()
 			return false, nil
 		}
 	}

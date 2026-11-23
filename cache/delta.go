@@ -21,6 +21,7 @@ type coordsBunch struct {
 	coords     []osm.Node
 	elem       *list.Element
 	needsWrite bool
+	loadErr    error
 }
 
 func (b *coordsBunch) GetCoord(id int64) (*osm.Node, error) {
@@ -93,7 +94,7 @@ func newDeltaCoordsCache(path string, createIfMissing bool) (*DeltaCoordsCache, 
 	coordsCache.bunchSize = int64(globalCacheOptions.Coords.BunchSize)
 	coordsCache.lruList = list.New()
 	// mem req for cache approx. capacity*bunchSize*40
-	coordsCache.capacity = int64(globalCacheOptions.Coords.BunchCacheCapacity)
+	coordsCache.capacity = max(1, int64(globalCacheOptions.Coords.BunchCacheCapacity))
 	coordsCache.table = make(map[int64]*coordsBunch, coordsCache.capacity)
 	return &coordsCache, nil
 }
@@ -122,11 +123,8 @@ func (c *DeltaCoordsCache) Flush() error {
 }
 func (c *DeltaCoordsCache) Close() error {
 	err := c.Flush()
-	if err != nil {
-		return err
-	}
 	c.cache.Close()
-	return nil
+	return err
 }
 
 func (c *DeltaCoordsCache) SetReadOnly(val bool) {
@@ -275,13 +273,13 @@ func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []osm.Node) erro
 	keyBuf := idToKeyBuf(bunchID)
 
 	if len(nodes) == 0 {
-		return c.db.Delete(c.wo, keyBuf)
+		return c.delete(keyBuf)
 	}
 
 	data := make([]byte, 512)
 	data = binary.MarshalDeltaNodes(nodes, data)
 
-	err := c.db.Put(c.wo, keyBuf, data)
+	err := c.put(keyBuf, data)
 	if err != nil {
 		return err
 	}
@@ -292,7 +290,7 @@ func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []osm.Node) erro
 func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64, nodes []osm.Node) ([]osm.Node, error) {
 	keyBuf := idToKeyBuf(bunchID)
 
-	data, err := c.db.Get(c.ro, keyBuf)
+	data, err := c.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +300,7 @@ func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64, nodes []osm.Node) ([]o
 	}
 	nodes, err = binary.UnmarshalDeltaNodes(data, nodes)
 	if err != nil {
-		return nil, err
+		return nil, c.storeError("decoding coordinates from", err)
 	}
 
 	return nodes, nil
@@ -328,33 +326,43 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 	}
 	bunch.Lock()
 	err := c.CheckCapacity()
+	if err != nil && needsGet {
+		delete(c.table, bunchID)
+		c.lruList.Remove(bunch.elem)
+	}
 	c.mu.Unlock()
 	if err != nil {
+		bunch.Unlock()
 		return nil, err
 	}
 
 	if needsGet {
 		nodes, err := c.getCoordsPacked(bunchID, nodes)
-		if err != nil {
-			return nil, err
-		}
+		bunch.loadErr = err
 		bunch.coords = nodes
 	}
 
+	if bunch.loadErr != nil {
+		bunch.Unlock()
+		return nil, bunch.loadErr
+	}
 	return bunch, nil
 }
 
 func (c *DeltaCoordsCache) CheckCapacity() error {
 	for int64(len(c.table)) > c.capacity {
 		elem := c.lruList.Back()
-		bunchID := c.lruList.Remove(elem).(int64)
+		bunchID := elem.Value.(int64)
 		bunch := c.table[bunchID]
-		bunch.elem = nil
+		bunch.Lock()
 		if bunch.needsWrite {
 			if err := c.putCoordsPacked(bunchID, bunch.coords); err != nil {
+				bunch.Unlock()
 				return err
 			}
 		}
+		c.lruList.Remove(elem)
+		bunch.Unlock()
 		delete(c.table, bunchID)
 	}
 	return nil

@@ -2,6 +2,8 @@ package stats
 
 import (
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/omniscale/imposm3/log"
@@ -61,8 +63,11 @@ func (c *Counter) Duration() time.Duration {
 }
 
 type Statistics struct {
-	counter *Counter
-	done    chan bool
+	counter                   *Counter
+	done                      chan struct{}
+	stopped                   chan struct{}
+	stopOnce                  sync.Once
+	missing, invalid, limited atomic.Int64
 }
 
 const (
@@ -76,23 +81,17 @@ func (s *Statistics) AddCoords(n int)    { s.counter.Coords.Add(n) }
 func (s *Statistics) AddNodes(n int)     { s.counter.Nodes.Add(n) }
 func (s *Statistics) AddWays(n int)      { s.counter.Ways.Add(n) }
 func (s *Statistics) AddRelations(n int) { s.counter.Relations.Add(n) }
+func (s *Statistics) MissingMember()     { s.missing.Add(1) }
+func (s *Statistics) InvalidGeometry()   { s.invalid.Add(1) }
+func (s *Statistics) OutsideLimit()      { s.limited.Add(1) }
+
 func (s *Statistics) Stop() *ElementCounts {
-	select {
-	// non-blocking to allow multiple Stop calls
-	case s.done <- true:
-	default:
-	}
+	s.stopOnce.Do(func() { close(s.done) })
+	<-s.stopped
 	return s.counter.CurrentCount()
 }
 
-func NewStatsReporter() *Statistics {
-	s := Statistics{}
-	s.counter = NewCounter()
-	s.done = make(chan bool)
-
-	go s.loop()
-	return &s
-}
+func NewStatsReporter() *Statistics { return NewStatsReporterWithEstimate(nil) }
 
 func NewStatsReporterWithEstimate(counts *ElementCounts) *Statistics {
 	s := Statistics{}
@@ -101,19 +100,24 @@ func NewStatsReporterWithEstimate(counts *ElementCounts) *Statistics {
 	} else {
 		s.counter = NewCounter()
 	}
-	s.done = make(chan bool)
+	s.done = make(chan struct{})
+	s.stopped = make(chan struct{})
 
 	go s.loop()
 	return &s
 }
 
 func (s *Statistics) loop() {
+	defer close(s.stopped)
 	tock := time.NewTicker(time.Minute)
 	for {
 		select {
 		case <-s.done:
 			tock.Stop()
 			s.counter.PrintStats()
+			if m, i, l := s.missing.Load(), s.invalid.Load(), s.limited.Load(); m+i+l > 0 {
+				log.Printf("[info] element outcomes: missing member=%d, invalid geometry=%d, outside limit=%d", m, i, l)
+			}
 			return
 		case <-tock.C:
 			s.counter.Tick()

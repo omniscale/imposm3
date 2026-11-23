@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"context"
 	"runtime"
 	"sync"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/omniscale/imposm3/expire"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
+	"github.com/omniscale/imposm3/log"
 	"github.com/omniscale/imposm3/proj"
 	"github.com/omniscale/imposm3/stats"
 )
@@ -27,6 +29,7 @@ type insertStatus int
 const (
 	insertNotMatched insertStatus = iota
 	insertFailed
+	insertMissingMember
 	insertSkipped
 	insertSucceeded
 )
@@ -42,6 +45,8 @@ type OsmElemWriter struct {
 	srid       int
 	expireor   expire.Expireor
 	concurrent bool
+	ctx        context.Context
+	fail       context.CancelCauseFunc
 }
 
 func (writer *OsmElemWriter) SetLimiter(limiter *limit.Limiter) {
@@ -53,6 +58,12 @@ func (writer *OsmElemWriter) EnableConcurrent() {
 }
 
 func (writer *OsmElemWriter) Start() {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	writer.StartContext(ctx, cancel)
+}
+
+func (writer *OsmElemWriter) StartContext(ctx context.Context, fail context.CancelCauseFunc) {
+	writer.ctx, writer.fail = ctx, fail
 	concurrency := 1
 	if writer.concurrent {
 		concurrency = runtime.NumCPU()
@@ -66,8 +77,9 @@ func (writer *OsmElemWriter) SetExpireor(exp expire.Expireor) {
 	writer.expireor = exp
 }
 
-func (writer *OsmElemWriter) Wait() {
+func (writer *OsmElemWriter) Wait() error {
 	writer.wg.Wait()
+	return context.Cause(writer.ctx)
 }
 
 func (writer *OsmElemWriter) NodesToSrid(nodes []osm.Node) {
@@ -100,5 +112,11 @@ func destroyClippedParts(g *geos.Geos, input *geos.Geom, parts []*geos.Geom) {
 		if part != input {
 			g.Destroy(part)
 		}
+	}
+}
+
+func logInvalidGeometry(err error) {
+	if lvl, ok := err.(ErrorLevel); !ok || lvl.Level() > 0 {
+		log.Println("[warn]: ", err)
 	}
 }

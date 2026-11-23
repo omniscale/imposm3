@@ -4,17 +4,15 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
-
-	"github.com/omniscale/imposm3/log"
 )
 
 type TableTx interface {
 	Begin(*sql.Tx) error
 	Insert(row []any) error
 	Delete(id int64) error
-	End()
+	End() error
 	Commit() error
-	Rollback()
+	Rollback() error
 }
 
 type bulkTableTx struct {
@@ -25,18 +23,20 @@ type bulkTableTx struct {
 	InsertStmt *sql.Stmt
 	wg         *sync.WaitGroup
 	rows       chan []any
+	failed     chan struct{}
+	err        error
+	endOnce    sync.Once
 }
 
 func NewBulkTableTx(pg *PostGIS, spec *TableSpec) TableTx {
 	tt := &bulkTableTx{
-		Pg:    pg,
-		Table: spec.FullName,
-		Spec:  spec,
-		wg:    &sync.WaitGroup{},
-		rows:  make(chan []any, 64),
+		Pg:     pg,
+		Table:  spec.FullName,
+		Spec:   spec,
+		wg:     &sync.WaitGroup{},
+		rows:   make(chan []any, 64),
+		failed: make(chan struct{}),
 	}
-	tt.wg.Add(1)
-	go tt.loop()
 	return tt
 }
 
@@ -60,13 +60,23 @@ func (tt *bulkTableTx) Begin(tx *sql.Tx) error {
 		return tt.copyError(err)
 	}
 	tt.InsertStmt = stmt
-
+	tt.wg.Add(1)
+	go tt.loop()
 	return nil
 }
 
 func (tt *bulkTableTx) Insert(row []any) error {
-	tt.rows <- row
-	return nil
+	select {
+	case <-tt.failed:
+		return tt.err
+	default:
+	}
+	select {
+	case <-tt.failed:
+		return tt.err
+	case tt.rows <- row:
+		return nil
+	}
 }
 
 func (tt *bulkTableTx) copyError(err error) error {
@@ -74,33 +84,53 @@ func (tt *bulkTableTx) copyError(err error) error {
 }
 
 func (tt *bulkTableTx) loop() {
+	defer tt.wg.Done()
 	for row := range tt.rows {
 		_, err := tt.InsertStmt.Exec(row...)
 		if err != nil {
 			// InsertStmt uses COPY so the error may not be related to this row.
 			// Abort the import as the whole transaction is lost anyway.
-			log.Fatal("[fatal] ", tt.copyError(err))
+			tt.failCopy(err)
+			return
 		}
 	}
-	tt.wg.Done()
 }
 
 func (tt *bulkTableTx) Delete(id int64) error {
 	panic("unable to delete in bulkImport mode")
 }
 
-func (tt *bulkTableTx) End() {
-	close(tt.rows)
-	tt.wg.Wait()
+func (tt *bulkTableTx) failCopy(err error) {
+	tt.err = tt.copyError(err)
+	if tt.Pg.onError != nil {
+		tt.Pg.onError(tt.err)
+	}
+	close(tt.failed)
+}
+
+func (tt *bulkTableTx) End() error {
+	tt.endOnce.Do(func() {
+		close(tt.rows)
+		tt.wg.Wait()
+		if tt.InsertStmt != nil {
+			if tt.err == nil {
+				// COPY can report a buffered row error only when its stream is finished.
+				if _, err := tt.InsertStmt.Exec(); err != nil {
+					tt.failCopy(err)
+				}
+			}
+			// Finish the COPY protocol before attempting a SQL rollback.
+			if err := tt.InsertStmt.Close(); err != nil && tt.err == nil {
+				tt.failCopy(err)
+			}
+		}
+	})
+	return tt.err
 }
 
 func (tt *bulkTableTx) Commit() error {
-	tt.End()
-	if tt.InsertStmt != nil {
-		_, err := tt.InsertStmt.Exec()
-		if err != nil {
-			return tt.copyError(err)
-		}
+	if err := tt.End(); err != nil {
+		return err
 	}
 	err := tt.Tx.Commit()
 	if err != nil {
@@ -110,8 +140,9 @@ func (tt *bulkTableTx) Commit() error {
 	return nil
 }
 
-func (tt *bulkTableTx) Rollback() {
-	rollbackIfTx(&tt.Tx)
+func (tt *bulkTableTx) Rollback() error {
+	tt.End()
+	return rollbackIfTx(&tt.Tx)
 }
 
 type syncTableTx struct {
@@ -183,8 +214,7 @@ func (tt *syncTableTx) Delete(id int64) error {
 	return nil
 }
 
-func (tt *syncTableTx) End() {
-}
+func (tt *syncTableTx) End() error { return nil }
 
 func (tt *syncTableTx) Commit() error {
 	err := tt.Tx.Commit()
@@ -195,6 +225,6 @@ func (tt *syncTableTx) Commit() error {
 	return nil
 }
 
-func (tt *syncTableTx) Rollback() {
-	rollbackIfTx(&tt.Tx)
+func (tt *syncTableTx) Rollback() error {
+	return rollbackIfTx(&tt.Tx)
 }

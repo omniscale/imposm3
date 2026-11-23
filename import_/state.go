@@ -23,7 +23,10 @@ func estimateFromPBF(filename string, before time.Duration, replicationURL strin
 	header, err := pbfparser.Header()
 
 	var timestamp time.Time
-	if err == nil && header.Time.Unix() > 0 {
+	if err != nil {
+		return nil, errors.Wrapf(err, "reading header from %s", filename)
+	}
+	if header.Time.Unix() > 0 {
 		timestamp = header.Time
 	} else {
 		fstat, err := os.Stat(filename)
@@ -61,11 +64,12 @@ func currentState(url string) (*state.DiffState, error) {
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != 200 {
-		return nil, errors.New(fmt.Sprintf("invalid response: %v", resp))
-	}
 	defer resp.Body.Close()
-	return state.Parse(resp.Body)
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("fetching %sstate.txt: %s", url, resp.Status)
+	}
+	s, err := state.Parse(resp.Body)
+	return s, errors.Wrapf(err, "reading %sstate.txt", url)
 }
 
 func estimateSequence(url string, interval time.Duration, timestamp time.Time) (int, error) {

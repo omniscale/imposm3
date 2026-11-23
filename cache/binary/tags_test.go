@@ -27,7 +27,10 @@ func TestTagsAsAndFromArray(t *testing.T) {
 		}
 	}
 
-	tags = tagsFromArray(array)
+	tags, err := tagsFromArray(array)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(tags) != 3 {
 		t.Fatal("invalid length", tags)
 	}
@@ -94,7 +97,10 @@ func TestTagsArrayEncoding(t *testing.T) {
 				t.Errorf("case %d: encoded string %d does not match array %#v != %#v", i, j, actual[j], check.expected[j])
 			}
 		}
-		actualTags := tagsFromArray(actual)
+		actualTags, err := tagsFromArray(actual)
+		if err != nil {
+			t.Fatal(err)
+		}
 		expectedTags := make(osm.Tags)
 		for i := 0; i < len(check.tags); i += 2 {
 			expectedTags[check.tags[i]] = check.tags[i+1]
@@ -105,15 +111,12 @@ func TestTagsArrayEncoding(t *testing.T) {
 	}
 }
 
-func TestTagsArrayIssue122Panic(t *testing.T) {
-	tagsFromArray([]string{"foo", "bar"})
-	defer func() {
-		p := recover()
-		if p == nil {
-			t.Fatal("did not panic")
+func TestTagsArrayMissingValue(t *testing.T) {
+	for _, tags := range [][]string{{"foo"}, {string(escapeRune) + "foo"}} {
+		if _, err := tagsFromArray(tags); err == nil {
+			t.Errorf("decoded tags without a value: %q", tags)
 		}
-	}()
-	tagsFromArray([]string{"foo"})
+	}
 }
 
 func TestCodePoints(t *testing.T) {

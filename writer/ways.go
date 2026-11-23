@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"fmt"
 	"sync"
 
 	osm "github.com/omniscale/go-osm"
@@ -9,7 +10,7 @@ import (
 	"github.com/omniscale/imposm3/expire"
 	geomp "github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
-	"github.com/omniscale/imposm3/log"
+
 	"github.com/omniscale/imposm3/mapping"
 	"github.com/omniscale/imposm3/stats"
 )
@@ -69,74 +70,63 @@ func (ww *WayWriter) loop() {
 	geos.SetHandleSrid(ww.srid)
 	defer geos.Finish()
 	for w := range ww.ways {
-		ww.progress.AddWays(1)
-		if len(w.Tags) == 0 {
+		if ww.ctx.Err() != nil {
 			continue
 		}
-
-		filled := false
-		// fill loads all coords. call only if we have a match
-		fill := func(w *osm.Way) bool {
-			if filled {
-				return true
-			}
-			err := ww.osmCache.Coords.FillWay(w)
-			if err != nil {
-				return false
-			}
-			ww.NodesToSrid(w.Nodes)
-			filled = true
-			return true
-		}
-
-		var err error
-		var status insertStatus
-		inserted := false
-		insertedPolygon := false
-		if matches := ww.lineMatcher.MatchWay(w); len(matches) > 0 {
-			if !fill(w) {
-				continue
-			}
-			status, err = ww.buildAndInsert(geos, w, matches, false)
-			inserted = status == insertSucceeded
-			if err != nil {
-				if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
-					log.Println("[warn]: ", err)
-				}
-				if status == insertFailed && ww.diffCache != nil {
-					// cache anyway, so that an updated node is able to fix the way
-					ww.diffCache.Coords.AddFromWay(w)
-				}
-				continue
-			}
-		}
-		if matches := ww.polygonMatcher.MatchWay(w); len(matches) > 0 {
-			if !fill(w) {
-				continue
-			}
-			if w.IsClosed() {
-				status, err = ww.buildAndInsert(geos, w, matches, true)
-				insertedPolygon = status == insertSucceeded
-				if err != nil {
-					if errl, ok := err.(ErrorLevel); !ok || errl.Level() > 0 {
-						log.Println("[warn]: ", err)
-					}
-					if status == insertFailed && ww.diffCache != nil {
-						// cache anyway, so that an updated node is able to fix the way
-						ww.diffCache.Coords.AddFromWay(w)
-					}
-					continue
-				}
-			}
-		}
-
-		if (inserted || insertedPolygon) && ww.expireor != nil {
-			expire.ExpireProjectedNodes(ww.expireor, w.Nodes, ww.srid, insertedPolygon)
-		}
-		if (inserted || insertedPolygon) && ww.diffCache != nil {
-			ww.diffCache.Coords.AddFromWay(w)
+		ww.progress.AddWays(1)
+		if err := ww.writeWay(geos, w); err != nil {
+			ww.fail(fmt.Errorf("writing ways: %w", err))
 		}
 	}
+}
+
+func (ww *WayWriter) writeWay(g *geos.Geos, w *osm.Way) error {
+	if len(w.Tags) == 0 {
+		return nil
+	}
+	lines := ww.lineMatcher.MatchWay(w)
+	polygons := ww.polygonMatcher.MatchWay(w)
+	if len(lines) == 0 && len(polygons) == 0 {
+		return nil
+	}
+	if err := ww.osmCache.Coords.FillWay(w); err != nil {
+		if err == cache.ErrNotFound {
+			ww.progress.MissingMember()
+			return nil
+		}
+		return err
+	}
+	ww.NodesToSrid(w.Nodes)
+	line, polygon := insertNotMatched, insertNotMatched
+	var err error
+	if len(lines) > 0 {
+		line, err = ww.buildAndInsert(g, w, lines, false)
+		if err != nil {
+			return err
+		}
+	}
+	if line != insertFailed && len(polygons) > 0 && w.IsClosed() {
+		polygon, err = ww.buildAndInsert(g, w, polygons, true)
+		if err != nil {
+			return err
+		}
+	}
+	if line == insertSkipped || polygon == insertSkipped {
+		ww.progress.OutsideLimit()
+	}
+	// Invalid geometry still needs dependencies so a later node edit can repair it.
+	invalid := line == insertFailed || polygon == insertFailed
+	if invalid {
+		ww.progress.InvalidGeometry()
+	}
+	inserted := line == insertSucceeded || polygon == insertSucceeded
+	if inserted && !invalid && ww.expireor != nil {
+		expire.ExpireProjectedNodes(ww.expireor, w.Nodes, ww.srid, polygon == insertSucceeded)
+	}
+	if (invalid || inserted) && ww.diffCache != nil {
+		return ww.diffCache.Coords.AddFromWay(w)
+	}
+	return nil
 }
 
 func (ww *WayWriter) buildAndInsert(
@@ -166,13 +156,15 @@ func (ww *WayWriter) buildAndInsert(
 		geosgeom, err = geomp.LineString(g, way.Nodes)
 	}
 	if err != nil {
-		return insertFailed, err
+		logInvalidGeometry(err)
+		return insertFailed, nil
 	}
 
 	defer g.Destroy(geosgeom)
 	geom, err := geomp.AsGeomElement(g, geosgeom)
 	if err != nil {
-		return insertFailed, err
+		logInvalidGeometry(err)
+		return insertFailed, nil
 	}
 	geom.RowContext = g
 
@@ -180,7 +172,8 @@ func (ww *WayWriter) buildAndInsert(
 	if ww.limiter != nil {
 		parts, err := ww.limiter.ClipWithContext(g, geom.Geom)
 		if err != nil {
-			return insertFailed, err
+			logInvalidGeometry(err)
+			return insertFailed, nil
 		}
 		defer destroyClippedParts(g, geosgeom, parts)
 		if len(parts) == 0 {

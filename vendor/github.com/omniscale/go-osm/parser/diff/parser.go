@@ -53,7 +53,7 @@ func (p *Parser) Error() error {
 
 func (p *Parser) Parse(ctx context.Context) (err error) {
 	if p.err != nil {
-		return err
+		return p.err
 	}
 
 	defer func() {
@@ -219,13 +219,13 @@ NextToken:
 				newElem = false
 				select {
 				case <-ctx.Done():
+					return ctx.Err()
 				case p.conf.Diffs <- e:
 				}
 			}
 		}
 	}
 
-	return nil
 }
 
 func setElemMetadata(attrs []xml.Attr, elem *osm.Element) {

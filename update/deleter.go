@@ -148,7 +148,7 @@ func (d *Deleter) deleteRelation(id int64, deleteRefs bool, deleteMembers bool) 
 			if err == cache.ErrNotFound {
 				d.fillWayFromDeleted(m.Way)
 			} else if err != nil {
-				continue
+				return err
 			}
 			expire.ExpireProjectedNodes(d.expireor, m.Way.Nodes, 4326, deletedPolygon)
 		}
@@ -213,6 +213,8 @@ func (d *Deleter) deleteNode(id int64) error {
 			if elem, err := d.osmCache.Coords.GetCoord(id); err == nil {
 				// Cache from Coords for fillWayFromDeleted.
 				d.deletedNodes[id] = *elem
+			} else if err != cache.ErrNotFound {
+				return err
 			}
 			return nil
 		}
@@ -257,7 +259,10 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 			// Delete depending elements even if the element is new.
 			// Overlapping initial and diff imports can result in new elements
 			// that are already imported.
-			dependers := d.diffCache.Ways.Get(delElem.Way.ID)
+			dependers, err := d.diffCache.Ways.GetRefs(delElem.Way.ID)
+			if err != nil {
+				return err
+			}
 			for _, rel := range dependers {
 				if _, ok := d.deletedRelations[rel]; ok {
 					continue
@@ -275,7 +280,10 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 			// Delete depending elements even if the element is new.
 			// Overlapping initial and diff imports can result in new elements
 			// that are already imported.
-			dependers := d.diffCache.Coords.Get(delElem.Node.ID)
+			dependers, err := d.diffCache.Coords.GetRefs(delElem.Node.ID)
+			if err != nil {
+				return err
+			}
 			for _, way := range dependers {
 				if _, ok := d.deletedWays[way]; ok {
 					continue
@@ -283,7 +291,10 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 				if err := d.deleteWay(way, false); err != nil {
 					return err
 				}
-				dependers := d.diffCache.Ways.Get(way)
+				dependers, err := d.diffCache.Ways.GetRefs(way)
+				if err != nil {
+					return err
+				}
 				if len(dependers) >= 1 {
 					// mark member ways from deleted relations for re-insert
 					d.deletedMembers[way] = struct{}{}
@@ -297,7 +308,10 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 					}
 				}
 			}
-			dependers = d.diffCache.CoordsRel.Get(delElem.Node.ID)
+			dependers, err = d.diffCache.CoordsRel.GetRefs(delElem.Node.ID)
+			if err != nil {
+				return err
+			}
 			for _, rel := range dependers {
 				if _, ok := d.deletedRelations[rel]; ok {
 					continue

@@ -34,10 +34,21 @@ func decodeRawBlob(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("start uncompressing ZLibData: %w", err)
 		}
+		defer r.Close()
+		if blob.GetRawSize() < 0 || blob.GetRawSize() > 32<<20 {
+			return nil, fmt.Errorf("invalid raw blob size %d", blob.GetRawSize())
+		}
 		b = make([]byte, blob.GetRawSize())
 		_, err = io.ReadFull(r, b)
 		if err != nil {
 			return nil, fmt.Errorf("uncompressing ZLibData: %w", err)
+		}
+		var extra [1]byte
+		if n, err := r.Read(extra[:]); n != 0 || err != io.EOF {
+			if err != nil && err != io.EOF {
+				return nil, err
+			}
+			return nil, errors.New("unexpected uncompressed blob size")
 		}
 	}
 	return b, nil
@@ -68,7 +79,7 @@ func decodeHeaderBlock(blob []byte) (*Header, error) {
 
 	for _, feature := range header.RequiredFeatures {
 		if supportedFeatured[feature] != true {
-			return nil, fmt.Errorf("cannot parse file, feature %v not supported: %w", feature, err)
+			return nil, fmt.Errorf("unsupported required PBF feature %q", feature)
 		}
 	}
 
@@ -114,6 +125,9 @@ func nextBlock(r io.Reader) (*osmpbf.BlobHeader, []byte, error) {
 	}
 	size := header.GetDatasize()
 
+	if size <= 0 || size > 32<<20 {
+		return nil, nil, fmt.Errorf("invalid blob size %d", size)
+	}
 	data := make([]byte, size)
 	n, err := io.ReadFull(r, data)
 	if err != nil {
@@ -137,6 +151,9 @@ func nextBlobHeader(r io.Reader) (*osmpbf.BlobHeader, error) {
 
 	var blobHeader = &osmpbf.BlobHeader{}
 
+	if size <= 0 || size > 64<<10 {
+		return nil, fmt.Errorf("invalid blob header size %d", size)
+	}
 	data := make([]byte, size)
 	n, err := io.ReadFull(r, data)
 	if err != nil {

@@ -57,11 +57,11 @@ func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
 	return buf[:nextPos]
 }
 
-var errVarInt = errors.New("unmarshal delta coords: missing data for varint or overflow")
+var errVarInt = errors.New("invalid or truncated varint data")
 
 func UnmarshalDeltaNodes(buf []byte, nodes []osm.Node) ([]osm.Node, error) {
 	length, n := binary.Uvarint(buf)
-	if n <= 0 {
+	if n <= 0 || length > uint64(len(buf)-n)/3 {
 		return nil, errVarInt
 	}
 	var offset = n

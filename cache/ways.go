@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"context"
+
 	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/cache/binary"
@@ -29,7 +31,7 @@ func (c *WaysCache) PutWay(way *osm.Way) error {
 	if err != nil {
 		return err
 	}
-	return c.db.Put(c.wo, keyBuf, data)
+	return c.put(keyBuf, data)
 }
 
 func (c *WaysCache) PutWays(ways []osm.Way) error {
@@ -47,12 +49,12 @@ func (c *WaysCache) PutWays(ways []osm.Way) error {
 		}
 		batch.Put(keyBuf, data)
 	}
-	return c.db.Write(c.wo, batch)
+	return c.cache.write(batch)
 }
 
 func (c *WaysCache) GetWay(id int64) (*osm.Way, error) {
 	keyBuf := idToKeyBuf(id)
-	data, err := c.db.Get(c.ro, keyBuf)
+	data, err := c.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +63,7 @@ func (c *WaysCache) GetWay(id int64) (*osm.Way, error) {
 	}
 	way, err := binary.UnmarshalWay(data)
 	if err != nil {
-		return nil, err
+		return nil, c.storeError("decoding way from", err)
 	}
 	way.ID = id
 	return way, nil
@@ -69,31 +71,15 @@ func (c *WaysCache) GetWay(id int64) (*osm.Way, error) {
 
 func (c *WaysCache) DeleteWay(id int64) error {
 	keyBuf := idToKeyBuf(id)
-	return c.db.Delete(c.wo, keyBuf)
+	return c.delete(keyBuf)
 }
 
 func (c *WaysCache) Iter() chan *osm.Way {
-	ways := make(chan *osm.Way, 1024)
-	go func() {
-		ro := levigo.NewReadOptions()
-		ro.SetFillCache(false)
-		it := c.db.NewIterator(ro)
-		// we need to Close the iter before closing the
-		// chan (and thus signaling that we are done)
-		// to avoid race where db is closed before the iterator
-		defer close(ways)
-		defer it.Close()
-		it.SeekToFirst()
-		for ; it.Valid(); it.Next() {
-			way, err := binary.UnmarshalWay(it.Value())
-			if err != nil {
-				panic(err)
-			}
-			way.ID = idFromKeyBuf(it.Key())
-			ways <- way
-		}
-	}()
-	return ways
+	return c.IterContext(context.Background(), func(err error) { panic(err) })
+}
+
+func (c *WaysCache) IterContext(ctx context.Context, fail func(error)) chan *osm.Way {
+	return iterate(ctx, fail, &c.cache, 1024, binary.UnmarshalWay, func(e *osm.Way, id int64) { e.ID = id })
 }
 
 func (c *WaysCache) FillMembers(members []osm.Member) error {

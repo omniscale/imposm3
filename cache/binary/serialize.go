@@ -1,6 +1,10 @@
 package binary
 
-import osm "github.com/omniscale/go-osm"
+import (
+	"fmt"
+
+	osm "github.com/omniscale/go-osm"
+)
 
 const coordFactor float64 = 11930464.7083 // ((2<<31)-1)/360.0
 
@@ -28,8 +32,8 @@ func UnmarshalNode(data []byte) (node *osm.Node, err error) {
 
 	node = &osm.Node{}
 	node.Long, node.Lat = pbfNode.wgsCoord()
-	node.Tags = tagsFromArray(pbfNode.Tags)
-	return node, nil
+	node.Tags, err = tagsFromArray(pbfNode.Tags)
+	return node, err
 }
 
 func deltaPack(data []int64) {
@@ -70,8 +74,8 @@ func UnmarshalWay(data []byte) (way *osm.Way, err error) {
 	way = &osm.Way{}
 	deltaUnpack(pbfWay.Refs)
 	way.Refs = pbfWay.Refs
-	way.Tags = tagsFromArray(pbfWay.Tags)
-	return way, nil
+	way.Tags, err = tagsFromArray(pbfWay.Tags)
+	return way, err
 }
 
 func MarshalRelation(relation *osm.Relation) ([]byte, error) {
@@ -95,6 +99,9 @@ func UnmarshalRelation(data []byte) (relation *osm.Relation, err error) {
 		return nil, err
 	}
 
+	if len(pbfRelation.MemberIds) != len(pbfRelation.MemberTypes) || len(pbfRelation.MemberIds) != len(pbfRelation.MemberRoles) {
+		return nil, fmt.Errorf("inconsistent cached relation member lists")
+	}
 	relation = &osm.Relation{}
 	relation.Members = make([]osm.Member, len(pbfRelation.MemberIds))
 	for i := range pbfRelation.MemberIds {
@@ -103,6 +110,6 @@ func UnmarshalRelation(data []byte) (relation *osm.Relation, err error) {
 		relation.Members[i].Role = pbfRelation.MemberRoles[i]
 	}
 	//relation.Nodes = pbfRelation.Node
-	relation.Tags = tagsFromArray(pbfRelation.Tags)
-	return relation, nil
+	relation.Tags, err = tagsFromArray(pbfRelation.Tags)
+	return relation, err
 }

@@ -137,9 +137,17 @@ func UnmarshalIDRefsBunch(buf []byte) []element.IDRefs {
 }
 
 func UnmarshalIDRefsBunch2(buf []byte, idRefs []element.IDRefs) []element.IDRefs {
+	refs, err := DecodeIDRefsBunch(buf, idRefs)
+	if err != nil {
+		panic(err)
+	}
+	return refs
+}
+
+func DecodeIDRefsBunch(buf []byte, idRefs []element.IDRefs) ([]element.IDRefs, error) {
 	length, n := binary.Uvarint(buf)
-	if n <= 0 {
-		return nil
+	if n <= 0 || length > uint64(len(buf)-n)/2 {
+		return nil, errVarInt
 	}
 
 	offset := n
@@ -154,19 +162,23 @@ func UnmarshalIDRefsBunch2(buf []byte, idRefs []element.IDRefs) []element.IDRefs
 	for i := 0; uint64(i) < length; i++ {
 		idRefs[i].ID, n = binary.Varint(buf[offset:])
 		if n <= 0 {
-			panic("no data")
+			return nil, errVarInt
 		}
 		offset += n
 		idRefs[i].ID += last
 		last = idRefs[i].ID
 	}
-	var numRefs uint64
+	var totalRefs, numRefs uint64
 	for i := 0; uint64(i) < length; i++ {
 		numRefs, n = binary.Uvarint(buf[offset:])
 		if n <= 0 {
-			panic("no data")
+			return nil, errVarInt
 		}
 		offset += n
+		if totalRefs > uint64(len(buf)-offset) || numRefs > uint64(len(buf)-offset)-totalRefs {
+			return nil, errVarInt
+		}
+		totalRefs += numRefs
 		if uint64(cap(idRefs[i].Refs)) < numRefs {
 			idRefs[i].Refs = make([]int64, numRefs)
 		} else {
@@ -178,12 +190,12 @@ func UnmarshalIDRefsBunch2(buf []byte, idRefs []element.IDRefs) []element.IDRefs
 		for refIdx := 0; refIdx < len(idRefs[idIdx].Refs); refIdx++ {
 			idRefs[idIdx].Refs[refIdx], n = binary.Varint(buf[offset:])
 			if n <= 0 {
-				panic("no data")
+				return nil, errVarInt
 			}
 			offset += n
 			idRefs[idIdx].Refs[refIdx] += last
 			last = idRefs[idIdx].Refs[refIdx]
 		}
 	}
-	return idRefs
+	return idRefs, nil
 }

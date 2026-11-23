@@ -33,7 +33,6 @@ type GeneralizedTableSpec struct {
 	SourceGeneralized *GeneralizedTableSpec
 	Tolerance         float64
 	Where             string
-	created           bool
 	Generalizations   []*GeneralizedTableSpec
 }
 

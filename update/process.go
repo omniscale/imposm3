@@ -1,7 +1,9 @@
 package update
 
 import (
+	"compress/gzip"
 	"context"
+	"io"
 	"os"
 
 	"github.com/pkg/errors"
@@ -29,7 +31,7 @@ func importDiffFile(
 	expireor expire.Expireor,
 	osmCache *cache.OSMCache,
 	diffCache *cache.DiffCache,
-) error {
+) (retErr error) {
 	diffs := make(chan osm.Diff)
 	config := diff.Config{
 		Diffs: diffs,
@@ -39,23 +41,33 @@ func importDiffFile(
 	if err != nil {
 		return errors.Wrap(err, "opening diff file")
 	}
-	parser, err := diff.NewGZIP(f, config)
+	gz, err := gzip.NewReader(f)
 	if err != nil {
 		f.Close()
 		return errors.Wrap(err, "initializing diff parser")
 	}
 
+	parser := diff.New(gz, config)
 	ctx, cancel := context.WithCancel(context.Background())
 	parseDone := make(chan struct{})
 	var parseErr error
 	go func() {
 		defer close(parseDone)
 		parseErr = parser.Parse(ctx)
+		if parseErr == nil {
+			_, parseErr = io.Copy(io.Discard, gz)
+		}
 	}()
 	defer func() {
 		cancel()
-		f.Close() // interrupt any remaining reads on an early return
+		closeErr := f.Close() // interrupt any remaining reads on an early return
 		<-parseDone
+		if err := gz.Close(); err != nil && retErr == nil {
+			retErr = errors.Wrap(err, "closing gzip reader")
+		}
+		if closeErr != nil && retErr == nil {
+			retErr = errors.Wrap(closeErr, "closing diff file")
+		}
 	}()
 
 	db.EnableGeneralizeUpdates()
@@ -110,34 +122,34 @@ func importDiffFile(
 		// always delete, to prevent duplicate elements from overlap of initial
 		// import and diff import
 		if err := deleter.Delete(elem); err != nil && err != cache.ErrNotFound {
-			return errors.Wrapf(err, "delete element %#v", elem)
+			return errors.Wrap(err, "deleting changed element")
 		}
 		if elem.Delete {
 			// no new or modified elem -> remove from cache
 			if elem.Rel != nil {
 				if err := osmCache.Relations.DeleteRelation(elem.Rel.ID); err != nil && err != cache.ErrNotFound {
-					return errors.Wrapf(err, "delete relation %v", elem.Rel)
+					return errors.Wrapf(err, "delete relation %d", elem.Rel.ID)
 				}
 			} else if elem.Way != nil {
 				if err := osmCache.Ways.DeleteWay(elem.Way.ID); err != nil && err != cache.ErrNotFound {
-					return errors.Wrapf(err, "delete way %v", elem.Way)
+					return errors.Wrapf(err, "delete way %d", elem.Way.ID)
 				}
 				if err := diffCache.Ways.Delete(elem.Way.ID); err != nil && err != cache.ErrNotFound {
-					return errors.Wrapf(err, "delete way references %v", elem.Way)
+					return errors.Wrapf(err, "delete way references %d", elem.Way.ID)
 				}
 			} else if elem.Node != nil {
 				if err := osmCache.Nodes.DeleteNode(elem.Node.ID); err != nil && err != cache.ErrNotFound {
-					return errors.Wrapf(err, "delete node %v", elem.Node)
+					return errors.Wrapf(err, "delete node %d", elem.Node.ID)
 				}
 				if err := osmCache.Coords.DeleteCoord(elem.Node.ID); err != nil && err != cache.ErrNotFound {
-					return errors.Wrapf(err, "delete coord %v", elem.Node)
+					return errors.Wrapf(err, "delete coord %d", elem.Node.ID)
 				}
 			}
 		}
 		if elem.Modify && elem.Node != nil && elem.Node.Tags == nil {
 			// handle modifies where a node drops all tags
 			if err := osmCache.Nodes.DeleteNode(elem.Node.ID); err != nil && err != cache.ErrNotFound {
-				return errors.Wrapf(err, "delete node %v", elem.Node)
+				return errors.Wrapf(err, "delete node %d", elem.Node.ID)
 			}
 		}
 		if elem.Create || elem.Modify {
@@ -146,44 +158,49 @@ func importDiffFile(
 				// unneeded relations (typical outside of our coverage)
 				cached, err := osmCache.FirstMemberIsCached(elem.Rel.Members)
 				if err != nil {
-					return errors.Wrapf(err, "query first member %v", elem.Rel)
+					return errors.Wrapf(err, "query first member %d", elem.Rel.ID)
 				}
 				if cached {
 					err := osmCache.Relations.PutRelation(elem.Rel)
 					if err != nil {
-						return errors.Wrapf(err, "put relation %v", elem.Rel)
+						return errors.Wrapf(err, "put relation %d", elem.Rel.ID)
 					}
 					relIDs[elem.Rel.ID] = struct{}{}
+				} else {
+					parseProgress.MissingMember()
 				}
 			} else if elem.Way != nil {
 				// check if first coord is cached to avoid caching
 				// unneeded ways (typical outside of our coverage)
 				cached, err := osmCache.Coords.FirstRefIsCached(elem.Way.Refs)
 				if err != nil {
-					return errors.Wrapf(err, "query first ref %v", elem.Way)
+					return errors.Wrapf(err, "query first ref %d", elem.Way.ID)
 				}
 				if cached {
 					err := osmCache.Ways.PutWay(elem.Way)
 					if err != nil {
-						return errors.Wrapf(err, "put way %v", elem.Way)
+						return errors.Wrapf(err, "put way %d", elem.Way.ID)
 					}
 					wayIDs[elem.Way.ID] = struct{}{}
+				} else {
+					parseProgress.MissingMember()
 				}
 			} else if elem.Node != nil {
 				addNode := true
 				if geometryLimiter != nil {
 					if !geometryLimiter.IntersectsBuffer(g, elem.Node.Long, elem.Node.Lat) {
 						addNode = false
+						parseProgress.OutsideLimit()
 					}
 				}
 				if addNode {
 					err := osmCache.Nodes.PutNode(elem.Node)
 					if err != nil {
-						return errors.Wrapf(err, "put node %v", elem.Node)
+						return errors.Wrapf(err, "put node %d", elem.Node.ID)
 					}
 					err = osmCache.Coords.PutCoords([]osm.Node{*elem.Node})
 					if err != nil {
-						return errors.Wrapf(err, "put coord %v", elem.Node)
+						return errors.Wrapf(err, "put coord %d", elem.Node.ID)
 					}
 					nodeIDs[elem.Node.ID] = struct{}{}
 				}
@@ -211,7 +228,10 @@ func importDiffFile(
 
 	// mark depending ways for (re)insert
 	for nodeID := range nodeIDs {
-		dependers := diffCache.Coords.Get(nodeID)
+		dependers, err := diffCache.Coords.GetRefs(nodeID)
+		if err != nil {
+			return err
+		}
 		for _, way := range dependers {
 			wayIDs[way] = struct{}{}
 		}
@@ -219,13 +239,19 @@ func importDiffFile(
 
 	// mark depending relations for (re)insert
 	for nodeID := range nodeIDs {
-		dependers := diffCache.CoordsRel.Get(nodeID)
+		dependers, err := diffCache.CoordsRel.GetRefs(nodeID)
+		if err != nil {
+			return err
+		}
 		for _, rel := range dependers {
 			relIDs[rel] = struct{}{}
 		}
 	}
 	for wayID := range wayIDs {
-		dependers := diffCache.Ways.Get(wayID)
+		dependers, err := diffCache.Ways.GetRefs(wayID)
+		if err != nil {
+			return err
+		}
 		// mark depending relations for (re)insert
 		for _, rel := range dependers {
 			relIDs[rel] = struct{}{}
@@ -236,7 +262,9 @@ func importDiffFile(
 	if err != nil {
 		return err
 	}
-	db.GeneralizeUpdates()
+	if err := db.GeneralizeUpdates(); err != nil {
+		return errors.Wrap(err, "updating generalized tables")
+	}
 
 	importProgress.Stop()
 	step()
@@ -249,7 +277,9 @@ func writeDiffElements(
 	geometryLimiter *limit.Limiter, expireor expire.Expireor,
 	osmCache *cache.OSMCache, diffCache *cache.DiffCache, importProgress *stats.Statistics,
 	relIDs, wayIDs, nodeIDs map[int64]struct{},
-) error {
+) (retErr error) {
+	ctx, fail := context.WithCancelCause(context.Background())
+	defer fail(nil)
 	relations := make(chan *osm.Relation)
 	ways := make(chan *osm.Way)
 	nodes := make(chan *osm.Node)
@@ -264,7 +294,7 @@ func writeDiffElements(
 		srid)
 	relWriter.SetLimiter(geometryLimiter)
 	relWriter.SetExpireor(expireor)
-	relWriter.Start()
+	relWriter.StartContext(ctx, fail)
 
 	wayWriter := writer.NewWayWriter(osmCache, diffCache,
 		tagmapping.Conf.SingleIDSpace,
@@ -275,7 +305,7 @@ func writeDiffElements(
 		srid)
 	wayWriter.SetLimiter(geometryLimiter)
 	wayWriter.SetExpireor(expireor)
-	wayWriter.Start()
+	wayWriter.StartContext(ctx, fail)
 
 	nodeWriter := writer.NewNodeWriter(osmCache, nodes, db,
 		importProgress,
@@ -283,9 +313,12 @@ func writeDiffElements(
 		srid)
 	nodeWriter.SetLimiter(geometryLimiter)
 	nodeWriter.SetExpireor(expireor)
-	nodeWriter.Start()
+	nodeWriter.StartContext(ctx, fail)
 
 	defer func() {
+		if retErr != nil {
+			fail(retErr)
+		}
 		close(relations)
 		close(ways)
 		close(nodes)
@@ -293,6 +326,7 @@ func writeDiffElements(
 		nodeWriter.Wait()
 		relWriter.Wait()
 		wayWriter.Wait()
+		retErr = context.Cause(ctx)
 	}()
 
 	for relID := range relIDs {
@@ -301,10 +335,15 @@ func writeDiffElements(
 			if err != cache.ErrNotFound {
 				return errors.Wrapf(err, "fetching cached relation %v", relID)
 			}
+			importProgress.MissingMember()
 			continue
 		}
 		// insert new relation
-		relations <- rel
+		select {
+		case relations <- rel:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
 	}
 
 	for wayID := range wayIDs {
@@ -313,10 +352,15 @@ func writeDiffElements(
 			if err != cache.ErrNotFound {
 				return errors.Wrapf(err, "fetching cached way %v", wayID)
 			}
+			importProgress.MissingMember()
 			continue
 		}
 		// insert new way
-		ways <- way
+		select {
+		case ways <- way:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
 	}
 
 	for nodeID := range nodeIDs {
@@ -330,7 +374,11 @@ func writeDiffElements(
 		}
 		if node != nil {
 			// insert new node
-			nodes <- node
+			select {
+			case nodes <- node:
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			}
 		}
 	}
 

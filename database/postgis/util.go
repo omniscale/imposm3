@@ -1,13 +1,13 @@
 package postgis
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
-
-	"github.com/omniscale/imposm3/log"
 )
 
 // disableDefaultSsl adds sslmode=disable to params
@@ -93,60 +93,49 @@ func dropTableIfExists(tx *sql.Tx, schema, table string) error {
 	return nil
 }
 
-// rollbackIfTx rollsback transaction if tx is not nil.
-func rollbackIfTx(tx **sql.Tx) {
+// rollbackIfTx rolls back a transaction that has not yet finished.
+func rollbackIfTx(tx **sql.Tx) error {
 	if *tx != nil {
-		if err := (*tx).Rollback(); err != nil {
-			log.Fatal("[error] rollback failed", err)
+		if err := (*tx).Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			return fmt.Errorf("rolling back transaction: %w", err)
 		}
 	}
+	return nil
 }
 
 // workerPool runs functions in n (worker) parallel goroutines.
 // wait will return the first error or nil when all functions
 // returned succesfull.
 type workerPool struct {
-	in  chan func() error
-	out chan error
-	wg  *sync.WaitGroup
+	in   chan func() error
+	ctx  context.Context
+	fail context.CancelCauseFunc
+	wg   sync.WaitGroup
 }
 
 func newWorkerPool(worker, tasks int) *workerPool {
-	p := &workerPool{
-		make(chan func() error, tasks),
-		make(chan error, tasks),
-		&sync.WaitGroup{},
-	}
+	ctx, fail := context.WithCancelCause(context.Background())
+	p := &workerPool{in: make(chan func() error, tasks), ctx: ctx, fail: fail}
 	for range worker {
-		p.wg.Add(1)
-		go p.workerLoop()
+		p.wg.Go(func() {
+			for f := range p.in {
+				if p.ctx.Err() != nil {
+					return
+				}
+				if err := f(); err != nil {
+					p.fail(err)
+					return
+				}
+			}
+		})
 	}
 	return p
 }
 
-func (p *workerPool) workerLoop() {
-	for f := range p.in {
-		p.out <- f()
-	}
-	p.wg.Done()
-}
-
 func (p *workerPool) wait() error {
 	close(p.in)
-	done := make(chan bool)
-	go func() {
-		p.wg.Wait()
-		done <- true
-	}()
-
-	for {
-		select {
-		case err := <-p.out:
-			if err != nil {
-				return err
-			}
-		case <-done:
-			return nil
-		}
-	}
+	p.wg.Wait()
+	err := context.Cause(p.ctx)
+	p.fail(nil)
+	return err
 }

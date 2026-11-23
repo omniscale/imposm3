@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode/utf8"
 
 	pq "github.com/lib/pq"
@@ -219,7 +218,7 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 			_, err := pg.Db.Exec(sql)
 			step()
 			if err != nil {
-				return err
+				return errors.Wrapf(err, "creating index on %s", tableName)
 			}
 		}
 		if col.FieldType.Name == "id" && (foundIDCol || generalizedTable) {
@@ -234,7 +233,7 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 			_, err := pg.Db.Exec(sql)
 			step()
 			if err != nil {
-				return err
+				return errors.Wrapf(err, "creating index on %s", tableName)
 			}
 		}
 	}
@@ -246,7 +245,9 @@ func (pg *PostGIS) GeneralizeUpdates() error {
 	for _, table := range pg.sortedGeneralizedTables() {
 		if ids, ok := pg.updatedIDs[table]; ok {
 			for _, id := range ids {
-				pg.txRouter.insertElement(table, id, []any{id})
+				if err := pg.txRouter.insertElement(table, id, []any{id}); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -258,49 +259,29 @@ func (pg *PostGIS) Generalize() error {
 	defer log.Step("Creating generalized tables")()
 
 	worker := max(int(runtime.GOMAXPROCS(0)), 1)
-	// generalized tables can depend on other generalized tables
-	// create tables with non-generalized sources first
-	p := newWorkerPool(worker, len(pg.GeneralizedTables))
-	for _, table := range pg.GeneralizedTables {
-		if table.SourceGeneralized == nil {
-			tbl := table // for following closure
-			p.in <- func() error {
-				if err := pg.generalizeTable(tbl); err != nil {
-					return err
-				}
-				tbl.created = true
-				return nil
-			}
-		}
-	}
-	err := p.wait()
-	if err != nil {
-		return err
-	}
-
-	// next create tables with created generalized sources until
-	// no new source is created
-	created := int32(1)
-	for created == 1 {
-		created = 0
-
-		p := newWorkerPool(worker, len(pg.GeneralizedTables))
+	// Build each level in parallel once its source tables are available.
+	created := make(map[*GeneralizedTableSpec]bool)
+	for len(created) < len(pg.GeneralizedTables) {
+		var ready []*GeneralizedTableSpec
 		for _, table := range pg.GeneralizedTables {
-			if !table.created && table.SourceGeneralized.created {
-				tbl := table // for following closure
-				p.in <- func() error {
-					if err := pg.generalizeTable(tbl); err != nil {
-						return err
-					}
-					tbl.created = true
-					atomic.StoreInt32(&created, 1)
-					return nil
-				}
+			if !created[table] && (table.SourceGeneralized == nil || created[table.SourceGeneralized]) {
+				ready = append(ready, table)
 			}
 		}
-		err := p.wait()
-		if err != nil {
+		if len(ready) == 0 {
+			return errors.New("cyclic generalized table sources")
+		}
+		p := newWorkerPool(worker, len(ready))
+		for _, table := range ready {
+			p.in <- func() error {
+				return errors.Wrapf(pg.generalizeTable(table), "creating generalized table %s", table.FullName)
+			}
+		}
+		if err := p.wait(); err != nil {
 			return err
+		}
+		for _, table := range ready {
+			created[table] = true
 		}
 	}
 	return nil
@@ -423,6 +404,7 @@ func clusterTable(pg *PostGIS, tableName string, srid int, columns []ColumnSpec)
 }
 
 type PostGIS struct {
+	onError                 func(error) // reports asynchronous COPY failures during bulk imports
 	Db                      *sql.DB
 	Params                  string
 	Config                  database.Config
@@ -576,6 +558,8 @@ func (pg *PostGIS) Begin() error {
 	pg.txRouter, err = newTxRouter(pg, false)
 	return err
 }
+
+func (pg *PostGIS) SetErrorHandler(fail func(error)) { pg.onError = fail }
 
 func (pg *PostGIS) BeginBulk() error {
 	var err error

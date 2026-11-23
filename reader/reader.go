@@ -67,7 +67,7 @@ func ReadPbfWithCache(
 	progress *stats.Statistics,
 	tagmapping *mapping.Mapping,
 	limiter *limit.Limiter,
-) error {
+) (retErr error) {
 	nodes := make(chan []osm.Node, 4)
 	coords := make(chan []osm.Node, 4)
 	ways := make(chan []osm.Way, 4)
@@ -112,7 +112,11 @@ func ReadPbfWithCache(
 	if err != nil {
 		return errors.Wrap(err, "opening PBF file")
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil && retErr == nil {
+			retErr = errors.Wrap(err, "closing PBF file")
+		}
+	}()
 
 	parser := pbf.New(f, config)
 	header, err := parser.Header()
@@ -128,21 +132,23 @@ func ReadPbfWithCache(
 		log.Printf("[info] reading %s with data till %v", filename, header.Time.Local())
 	}
 
+	ctx, fail := context.WithCancelCause(context.Background())
+	defer fail(nil)
 	waitWriter := sync.WaitGroup{}
 
 	for i := 0; int64(i) < nWays; i++ {
 		waysSync.Add(1)
 		waitWriter.Go(func() {
-			var skip, hit int
 
 			m := tagmapping.WayTagFilter()
+		waysLoop:
 			for ws := range ways {
 				if ws == nil {
 					waysSync.Done()
 					waysSync.Wait()
 					continue
 				}
-				if skipWays {
+				if skipWays || ctx.Err() != nil {
 					continue
 				}
 				for i := range ws {
@@ -150,20 +156,19 @@ func ReadPbfWithCache(
 					if withLimiter {
 						cached, err := cache.Coords.FirstRefIsCached(ws[i].Refs)
 						if err != nil {
-							log.Printf("[error] checking for cached refs of way %d: %v", ws[i].ID, err)
-							cached = true // don't skip in case of error
+							fail(errors.Wrapf(err, "checking cached refs of way %d", ws[i].ID))
+							continue waysLoop
 						}
-						if cached {
-							hit++
-						} else {
+						if !cached {
 							ws[i].ID = osmcache.SKIP
-							skip++
+							progress.OutsideLimit()
 						}
 					}
 				}
 				err := cache.Ways.PutWays(ws)
 				if err != nil {
-					log.Printf("[error] caching ways: %v", err)
+					fail(errors.Wrap(err, "caching ways"))
+					continue
 				}
 				progress.AddWays(len(ws))
 			}
@@ -173,10 +178,13 @@ func ReadPbfWithCache(
 
 	for i := 0; int64(i) < nRels; i++ {
 		waitWriter.Go(func() {
-			var skip, hit int
 
 			m := tagmapping.RelationTagFilter()
+		relsLoop:
 			for rels := range relations {
+				if ctx.Err() != nil {
+					continue
+				}
 				numWithTags := 0
 				for i := range rels {
 					m.Filter(&rels[i].Tags)
@@ -186,20 +194,19 @@ func ReadPbfWithCache(
 					if withLimiter {
 						cached, err := cache.FirstMemberIsCached(rels[i].Members)
 						if err != nil {
-							log.Printf("[error] checking for cached members of relation %d: %v", rels[i].ID, err)
-							cached = true // don't skip in case of error
+							fail(errors.Wrapf(err, "checking cached members of relation %d", rels[i].ID))
+							continue relsLoop
 						}
-						if cached {
-							hit++
-						} else {
-							skip++
+						if !cached {
+							progress.OutsideLimit()
 							rels[i].ID = osmcache.SKIP
 						}
 					}
 				}
 				err := cache.Relations.PutRelations(rels)
 				if err != nil {
-					log.Printf("[error] caching relation: %v", err)
+					fail(errors.Wrap(err, "caching relations"))
+					continue
 				}
 				progress.AddRelations(numWithTags)
 			}
@@ -216,13 +223,16 @@ func ReadPbfWithCache(
 					coordsSync.Wait()
 					continue
 				}
-				if skipCoords {
+				if skipCoords || ctx.Err() != nil {
 					continue
 				}
 				if withLimiter {
-					limitNodes(limiter, nds)
+					limitNodes(limiter, nds, progress)
 				}
-				cache.Coords.PutCoords(nds)
+				if err := cache.Coords.PutCoords(nds); err != nil {
+					fail(errors.Wrap(err, "caching coordinates"))
+					continue
+				}
 				progress.AddCoords(len(nds))
 			}
 		})
@@ -238,7 +248,7 @@ func ReadPbfWithCache(
 					coordsSync.Wait()
 					continue
 				}
-				if skipNodes {
+				if skipNodes || ctx.Err() != nil {
 					continue
 				}
 				numWithTags := 0
@@ -249,33 +259,34 @@ func ReadPbfWithCache(
 					}
 				}
 				if withLimiter {
-					limitNodes(limiter, nds)
+					limitNodes(limiter, nds, nil)
 				}
-				cache.Nodes.PutNodes(nds)
+				if _, err := cache.Nodes.PutNodes(nds); err != nil {
+					fail(errors.Wrap(err, "caching nodes"))
+					continue
+				}
 				progress.AddNodes(numWithTags)
 			}
 		})
 	}
-	ctx := context.Background()
 	if err := parser.Parse(ctx); err != nil {
-		// On a block read error the parser can return before its workers.
-		// Its first-way barrier also runs at EOF and drains ordered node data.
-		coordsSync.Wait()
-		return errors.Wrap(err, "parsing PBF")
+		fail(err)
 	}
 	waitWriter.Wait()
-
-	return nil
+	return errors.Wrapf(context.Cause(ctx), "reading PBF %q", filename)
 }
 
 // A batch shares one handle across its buffer checks. Idle readers hold no
 // native resources, including if the PBF parser leaves its outputs open.
-func limitNodes(limiter *limit.Limiter, nodes []osm.Node) {
+func limitNodes(limiter *limit.Limiter, nodes []osm.Node, progress *stats.Statistics) {
 	g := geos.NewGeos()
 	defer g.Finish()
 	for i := range nodes {
 		if !limiter.IntersectsBuffer(g, nodes[i].Long, nodes[i].Lat) {
 			nodes[i].ID = osmcache.SKIP
+			if progress != nil {
+				progress.OutsideLimit()
+			}
 		}
 	}
 }

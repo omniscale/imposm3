@@ -1,10 +1,11 @@
 package test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"fmt"
-
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -909,6 +910,119 @@ func TestComplete(t *testing.T) {
 		}
 		if ts.tableExists(t, ts.dbschemaBackup(), "osm_roads") {
 			t.Fatalf("table osm_roads exists in schema %s", ts.dbschemaBackup())
+		}
+	})
+
+	t.Run("BulkCopyFailure", func(t *testing.T) {
+		for _, n := range []int{1, 2048} {
+			// One row fails at the final COPY flush. More than a COPY buffer can
+			// already fail in the asynchronous insert worker.
+			t.Run(fmt.Sprintf("%d_rows", n), func(t *testing.T) {
+				dir := t.TempDir()
+				c := cache.NewOSMCache(dir)
+				if err := c.Open(); err != nil {
+					t.Fatal(err)
+				}
+				nodes := make([]osm.Node, n)
+				for i := range nodes {
+					nodes[i] = osm.Node{Element: osm.Element{ID: int64(i + 1), Tags: osm.Tags{"place": "city", "name": strings.Repeat("a", 128) + "\x00"}}}
+				}
+				if _, err := c.Nodes.PutNodes(nodes); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				out, err := exec.CommandContext(ctx, os.Args[0], "import", "-write", "-cachedir", dir,
+					"-mapping", ts.config.mappingFileName, "-connection", ts.config.connection,
+					"-dbschema-import", ts.dbschemaImport()).CombinedOutput()
+				if _, ok := err.(*exec.ExitError); !ok || ctx.Err() != nil ||
+					!strings.Contains(string(out), `COPY into "osm_places"`) || strings.Contains(string(out), "osm_id=") {
+					t.Fatalf("expected COPY failure naming the table: %v\n%s", err, out)
+				}
+				var rows int
+				if err := ts.db.QueryRow("SELECT count(*) FROM " + ts.dbschemaImport() + ".osm_places").Scan(&rows); err != nil || rows != 0 {
+					t.Fatalf("places after failed COPY: %d, %v", rows, err)
+				}
+			})
+		}
+	})
+
+	t.Run("DiffFailure", func(t *testing.T) {
+		const road = 876502
+		createRoad := fmt.Sprintf(`<create><way id="%d"><nd ref="40001"/><nd ref="40002"/><tag k="highway" v="primary"/></way></create>`, road)
+		for _, tc := range []struct {
+			name, changes, rejectTable, want string
+		}{
+			{"Parser", "", "", "checksum"},
+			{"Insert", createRoad, "osm_roads", "osm_roads"},
+			{"Generalize", createRoad, "osm_roads_gen1", "updating generalized tables"},
+			{"Checkpoint", "", "", "writing checkpoint"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, "002.osc.gz")
+				checkpoint := filepath.Join(dir, "last.state.txt")
+				state := "timestamp=2024-01-01T00\\:00\\:00Z\nsequenceNumber="
+				if err := os.WriteFile(checkpoint, []byte(state+"1\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "002.state.txt"), []byte(state+"2\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				var data bytes.Buffer
+				gz := gzip.NewWriter(&data)
+				if _, err := fmt.Fprintf(gz, "<osmChange>%s</osmChange>", tc.changes); err != nil {
+					t.Fatal(err)
+				}
+				if err := gz.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "Parser" {
+					data.Bytes()[data.Len()-8] ^= 1
+				}
+				if err := os.WriteFile(path, data.Bytes(), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "Checkpoint" {
+					if err := os.Mkdir(checkpoint+"~", 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.rejectTable != "" {
+					table := ts.dbschemaProduction() + "." + tc.rejectTable
+					if _, err := ts.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT reject_road CHECK (osm_id <> %d)", table, road)); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						if _, err := ts.db.Exec("ALTER TABLE " + table + " DROP CONSTRAINT reject_road"); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				out, err := exec.CommandContext(ctx, os.Args[0], "diff", "-cachedir", ts.dir, "-diffdir", dir,
+					"-mapping", ts.config.mappingFileName, "-connection", ts.config.connection,
+					"-dbschema-production", ts.dbschemaProduction(), path).CombinedOutput()
+				if _, ok := err.(*exec.ExitError); !ok || ctx.Err() != nil {
+					t.Fatalf("expected failed diff: %v\n%s", err, out)
+				}
+				for _, want := range []string{tc.want, path, "#2", tc.rejectTable} {
+					if !strings.Contains(string(out), want) {
+						t.Errorf("missing %q in error output:\n%s", want, out)
+					}
+				}
+				got, err := os.ReadFile(checkpoint)
+				if err != nil || string(got) != state+"1\n" {
+					t.Errorf("checkpoint after failure: %q, %v", got, err)
+				}
+				if r := ts.query(t, "osm_roads", road, nil); !r.missing {
+					t.Error("failed diff committed its road")
+				}
+			})
 		}
 	})
 

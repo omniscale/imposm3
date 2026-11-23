@@ -198,16 +198,21 @@ func (tl *TileList) Flush() error {
 		return err
 	}
 	err = tl.writeTiles(f)
-	f.Close()
+	closeErr := f.Close()
 	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(fileName, fileName[:len(fileName)-1]); err != nil {
 		return err
 	}
 	tl.tiles = tl.tiles[:0]
 	for i := 0; i <= tl.maxZoom; i++ {
 		tl.tiles = append(tl.tiles, make(map[tileKey]struct{}))
 	}
-	// wrote to .tiles~ and now atomically move file to .tiles
-	return os.Rename(fileName, fileName[0:len(fileName)-1])
+	return nil
 }
 
 type bbox struct {

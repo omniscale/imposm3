@@ -46,7 +46,10 @@ func WriteFile(filename string, state *DiffState) error {
 		os.Remove(tmpname)
 		return fmt.Errorf("writing state to %q: %w", tmpname, err)
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(tmpname)
+		return fmt.Errorf("closing state file %q: %w", tmpname, err)
+	}
 	return os.Rename(tmpname, filename)
 }
 

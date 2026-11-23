@@ -2,6 +2,7 @@ package postgis
 
 import (
 	"database/sql"
+	stderrors "errors"
 
 	"github.com/pkg/errors"
 )
@@ -20,11 +21,12 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 	if bulkImport {
 		for tableName, table := range pg.Tables {
 			tt := NewBulkTableTx(pg, table)
+			txr.Tables[tableName] = tt
 			err := tt.Begin(nil)
 			if err != nil {
-				return nil, err
+				_ = txr.Abort()
+				return nil, errors.Wrapf(err, "starting bulk insert into %s", quoteSQLDiagnostic(table.FullName))
 			}
-			txr.Tables[tableName] = tt
 		}
 	} else {
 		tx, err := pg.Db.Begin()
@@ -36,6 +38,7 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 			tt := NewSynchronousTableTx(pg, table.FullName, table)
 			err := tt.Begin(tx)
 			if err != nil {
+				_ = tx.Rollback()
 				return nil, errors.Wrapf(err, "begin postgis transaction for table %s", quoteSQLDiagnostic(table.FullName))
 			}
 			txr.Tables[tableName] = tt
@@ -44,6 +47,7 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 			tt := NewSynchronousTableTx(pg, table.FullName, table)
 			err := tt.Begin(tx)
 			if err != nil {
+				_ = tx.Rollback()
 				return nil, errors.Wrapf(err, "begin postgis transaction for generalized table %s", quoteSQLDiagnostic(table.FullName))
 			}
 			txr.Tables[tableName] = tt
@@ -54,10 +58,13 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 }
 
 func (txr *TxRouter) End() error {
-	if txr.tx != nil {
-		for _, tt := range txr.Tables {
-			tt.End()
+	// Flush all COPY streams before committing any of the table transactions.
+	for _, tt := range txr.Tables {
+		if err := tt.End(); err != nil {
+			return err
 		}
+	}
+	if txr.tx != nil {
 		return txr.tx.Commit()
 	}
 
@@ -76,10 +83,13 @@ func (txr *TxRouter) Abort() error {
 		}
 		return txr.tx.Rollback()
 	}
+	var errs []error
 	for _, tt := range txr.Tables {
-		tt.Rollback()
+		if err := tt.Rollback(); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return stderrors.Join(errs...)
 }
 
 func (txr *TxRouter) Insert(table string, row []any) error {
@@ -92,7 +102,7 @@ func (txr *TxRouter) Insert(table string, row []any) error {
 
 func (txr *TxRouter) insertElement(table string, id int64, row []any) error {
 	err := txr.Insert(table, row)
-	if insertErr, ok := err.(*SQLInsertError); ok {
+	if insertErr, ok := err.(*SQLInsertError); ok && insertErr.operation == "insert into" {
 		withID := *insertErr
 		withID.osmID = new(id)
 		return &withID

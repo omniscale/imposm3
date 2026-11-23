@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -79,7 +81,13 @@ func (ts *importTestSuite) importOsm(t *testing.T) {
 		"-removebackup=false",
 	}
 
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, `timestamp=2024-01-01T00\:00\:00Z`)
+		fmt.Fprintln(w, "sequenceNumber=10000000")
+	}))
+	defer server.Close()
 	opts := config.ParseImport(importArgs)
+	opts.Base.ReplicationURL = server.URL + "/"
 	import_.Import(opts)
 }
 

@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"context"
+
 	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/cache/binary"
@@ -32,7 +34,7 @@ func (p *NodesCache) PutNode(node *osm.Node) error {
 	if err != nil {
 		return err
 	}
-	return p.db.Put(p.wo, keyBuf, data)
+	return p.put(keyBuf, data)
 }
 
 func (p *NodesCache) PutNodes(nodes []osm.Node) (int, error) {
@@ -55,12 +57,12 @@ func (p *NodesCache) PutNodes(nodes []osm.Node) (int, error) {
 		batch.Put(keyBuf, data)
 		n++
 	}
-	return n, p.db.Write(p.wo, batch)
+	return n, p.cache.write(batch)
 }
 
 func (p *NodesCache) GetNode(id int64) (*osm.Node, error) {
 	keyBuf := idToKeyBuf(id)
-	data, err := p.db.Get(p.ro, keyBuf)
+	data, err := p.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +71,7 @@ func (p *NodesCache) GetNode(id int64) (*osm.Node, error) {
 	}
 	node, err := binary.UnmarshalNode(data)
 	if err != nil {
-		return nil, err
+		return nil, p.storeError("decoding node from", err)
 	}
 	node.ID = id
 	return node, nil
@@ -77,30 +79,13 @@ func (p *NodesCache) GetNode(id int64) (*osm.Node, error) {
 
 func (p *NodesCache) DeleteNode(id int64) error {
 	keyBuf := idToKeyBuf(id)
-	return p.db.Delete(p.wo, keyBuf)
+	return p.delete(keyBuf)
 }
 
 func (p *NodesCache) Iter() chan *osm.Node {
-	nodes := make(chan *osm.Node)
-	go func() {
-		ro := levigo.NewReadOptions()
-		ro.SetFillCache(false)
-		it := p.db.NewIterator(ro)
-		// we need to Close the iter before closing the
-		// chan (and thus signaling that we are done)
-		// to avoid race where db is closed before the iterator
-		defer close(nodes)
-		defer it.Close()
-		it.SeekToFirst()
-		for ; it.Valid(); it.Next() {
-			node, err := binary.UnmarshalNode(it.Value())
-			if err != nil {
-				panic(err)
-			}
-			node.ID = idFromKeyBuf(it.Key())
+	return p.IterContext(context.Background(), func(err error) { panic(err) })
+}
 
-			nodes <- node
-		}
-	}()
-	return nodes
+func (p *NodesCache) IterContext(ctx context.Context, fail func(error)) chan *osm.Node {
+	return iterate(ctx, fail, &p.cache, 0, binary.UnmarshalNode, func(e *osm.Node, id int64) { e.ID = id })
 }

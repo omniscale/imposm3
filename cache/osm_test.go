@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	"errors"
 	"math/rand"
 	"os"
@@ -19,7 +20,7 @@ func TestOpenExistingCache(t *testing.T) {
 		stores       []string
 		open         func() error
 		openExisting func() error
-		close        func()
+		close        func() error
 	}{
 		{[]string{"coords", "nodes", "ways", "relations"}, osmCache.Open, osmCache.OpenExisting, osmCache.Close},
 		{[]string{"coords_index", "coords_rel_index", "ways_index"}, diffCache.Open, diffCache.OpenExisting, diffCache.Close},
@@ -234,4 +235,58 @@ func TestIDs(t *testing.T) {
 		prevKey = string(buf)
 	}
 
+}
+
+func TestIterReportsCorruptElement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ways")
+	ways, err := newWaysCache(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ways.Close()
+	if err := ways.put(idToKeyBuf(42), []byte{0xff}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, fail := context.WithCancelCause(t.Context())
+	defer fail(nil)
+	for w := range ways.IterContext(ctx, fail) {
+		t.Fatalf("decoded corrupt way %v", w.ID)
+	}
+	if err := context.Cause(ctx); err == nil || !strings.Contains(err.Error(), path+" element 42") {
+		t.Fatalf("iterator error = %v", err)
+	}
+	if _, err := ways.GetWay(42); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("GetWay error = %v", err)
+	}
+}
+
+func TestReverseIndexReportsCorruptBunch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "coords_index")
+	idx, err := newCoordsRefIndex(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+	if err := idx.put(idToKeyBuf(idx.getBunchID(1)), []byte{0xff}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected index error for %s, got %v", path, err)
+		}
+	}
+	_, err = idx.GetRefs(1)
+	check(err)
+	way := &osm.Way{Element: osm.Element{ID: 2}, Nodes: []osm.Node{{Element: osm.Element{ID: 1}}}}
+	check(idx.AddFromWay(way))
+	check(idx.DeleteRef(1, 2))
+	if err := idx.SetLinearImport(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := idx.AddFromWay(way); err != nil {
+		t.Fatal(err)
+	}
+	check(idx.Flush())
 }

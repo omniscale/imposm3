@@ -1,6 +1,8 @@
 package cache
 
 import (
+	"context"
+
 	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm"
 	"github.com/omniscale/imposm3/cache/binary"
@@ -29,7 +31,7 @@ func (p *RelationsCache) PutRelation(relation *osm.Relation) error {
 	if err != nil {
 		return err
 	}
-	return p.db.Put(p.wo, keyBuf, data)
+	return p.put(keyBuf, data)
 }
 
 func (p *RelationsCache) PutRelations(rels []osm.Relation) error {
@@ -50,37 +52,20 @@ func (p *RelationsCache) PutRelations(rels []osm.Relation) error {
 		}
 		batch.Put(keyBuf, data)
 	}
-	return p.db.Write(p.wo, batch)
+	return p.cache.write(batch)
 }
 
 func (p *RelationsCache) Iter() chan *osm.Relation {
-	rels := make(chan *osm.Relation)
-	go func() {
-		ro := levigo.NewReadOptions()
-		ro.SetFillCache(false)
-		it := p.db.NewIterator(ro)
-		// we need to Close the iter before closing the
-		// chan (and thus signaling that we are done)
-		// to avoid race where db is closed before the iterator
-		defer close(rels)
-		defer it.Close()
-		it.SeekToFirst()
-		for ; it.Valid(); it.Next() {
-			rel, err := binary.UnmarshalRelation(it.Value())
-			if err != nil {
-				panic(err)
-			}
-			rel.ID = idFromKeyBuf(it.Key())
+	return p.IterContext(context.Background(), func(err error) { panic(err) })
+}
 
-			rels <- rel
-		}
-	}()
-	return rels
+func (p *RelationsCache) IterContext(ctx context.Context, fail func(error)) chan *osm.Relation {
+	return iterate(ctx, fail, &p.cache, 0, binary.UnmarshalRelation, func(e *osm.Relation, id int64) { e.ID = id })
 }
 
 func (p *RelationsCache) GetRelation(id int64) (*osm.Relation, error) {
 	keyBuf := idToKeyBuf(id)
-	data, err := p.db.Get(p.ro, keyBuf)
+	data, err := p.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +74,7 @@ func (p *RelationsCache) GetRelation(id int64) (*osm.Relation, error) {
 	}
 	relation, err := binary.UnmarshalRelation(data)
 	if err != nil {
-		return nil, err
+		return nil, p.storeError("decoding relation from", err)
 	}
 	relation.ID = id
 	return relation, err
@@ -97,5 +82,5 @@ func (p *RelationsCache) GetRelation(id int64) (*osm.Relation, error) {
 
 func (p *RelationsCache) DeleteRelation(id int64) error {
 	keyBuf := idToKeyBuf(id)
-	return p.db.Delete(p.wo, keyBuf)
+	return p.delete(keyBuf)
 }
