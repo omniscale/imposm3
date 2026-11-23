@@ -178,7 +178,7 @@ func diffImportLoop(baseOpts config.Base, osmCache *cache.OSMCache, nextSeq <-ch
 	return nil
 }
 
-var StopImport = errors.New("STOP")
+var StopImport = errors.New("diff import interrupted")
 
 type updater struct {
 	baseOpts       config.Base
@@ -245,9 +245,17 @@ func (u *updater) flush(lastFile bool) error {
 func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 	for {
 		select {
-		case <-u.sigc:
-			log.Println("[info] Exiting. (SIGTERM/SIGINT/SIGHUP)")
-			return StopImport
+		case sig := <-u.sigc:
+			name := map[os.Signal]string{
+				syscall.SIGTERM: "SIGTERM",
+				syscall.SIGINT:  "SIGINT",
+				syscall.SIGHUP:  "SIGHUP",
+			}[sig]
+			if u.firstDiff.Filename != "" || u.marker != nil {
+				return fmt.Errorf("%w by %s", StopImport, name)
+			}
+			log.Printf("[info] Exiting on %s", name)
+			return nil
 		case seq := <-nextSeq:
 			if seq.Error != nil {
 				log.Printf("[error] Get seq #%d: %s", seq.Sequence, seq.Error)
@@ -301,7 +309,7 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 	} else {
 		log.Printf("[info] Importing %s", logName)
 	}
-	defer log.Step(fmt.Sprintf("Importing %s", logName))()
+	finished := log.Step(fmt.Sprintf("Importing %s", logName))
 
 	var exptiles expire.Expireor
 	if u.tilelist != nil {
@@ -316,6 +324,7 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 			return errors.Wrapf(err, "finishing diff %s (%s)", logName, seq.Filename)
 		}
 	}
+	finished()
 	return nil
 }
 

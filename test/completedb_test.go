@@ -1205,6 +1205,15 @@ func TestComplete(t *testing.T) {
 						t.Errorf("missing %q in error output:\n%s", want, out)
 					}
 				}
+				if strings.Contains(string(out), "Finished: Importing #2 ") {
+					t.Errorf("failed diff logged as finished:\n%s", out)
+				}
+				if tc.name == "Parser" && strings.Contains(string(out), "Finished: Parsing changes,") {
+					t.Errorf("failed parser logged as finished:\n%s", out)
+				}
+				if tc.name == "Generalize" && strings.Contains(string(out), "Finished: Updating generalized tables") {
+					t.Errorf("failed generalization logged as finished:\n%s", out)
+				}
 				got, err := os.ReadFile(checkpoint)
 				if err != nil || string(got) != state+"1\n" {
 					t.Errorf("checkpoint after failure: %q, %v", got, err)

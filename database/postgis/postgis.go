@@ -241,7 +241,7 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 }
 
 func (pg *PostGIS) GeneralizeUpdates() error {
-	defer log.Step("Updating generalized tables")()
+	finished := log.Step("Updating generalized tables")
 	for _, table := range pg.sortedGeneralizedTables() {
 		if ids, ok := pg.updatedIDs[table]; ok {
 			for _, id := range ids {
@@ -252,6 +252,7 @@ func (pg *PostGIS) GeneralizeUpdates() error {
 		}
 	}
 	pg.updatedIDs = make(map[string][]int64) // reset for multiple diff imports in same tx
+	finished()
 	return nil
 }
 

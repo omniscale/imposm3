@@ -1,15 +1,20 @@
 package update
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/omniscale/go-osm/v2/replication"
 	diffstate "github.com/omniscale/go-osm/v2/state"
+	"github.com/omniscale/imposm3/log"
 )
 
 func TestSequenceFromFiles(t *testing.T) {
@@ -87,5 +92,34 @@ func TestDownloadedSequenceMismatch(t *testing.T) {
 	err := (&updater{}).importLoop(seqs)
 	if err == nil || !strings.Contains(err.Error(), statePath) || !strings.Contains(err.Error(), "expected diff sequence 11, got 12") {
 		t.Fatalf("expected sequence mismatch for %s, got %v", statePath, err)
+	}
+}
+
+func TestImportLoopShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name, signalName string
+		signal           os.Signal
+		first            replication.Sequence
+		marker           *interruptedDiff
+	}{
+		{name: "idle", signalName: "SIGTERM", signal: syscall.SIGTERM},
+		{name: "open batch", signalName: "SIGINT", signal: syscall.SIGINT, first: replication.Sequence{Filename: "001.osc.gz"}},
+		{name: "forced recovery between commits", signalName: "SIGHUP", signal: syscall.SIGHUP, marker: &interruptedDiff{start: "#1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			defer log.DefaultLogger.SetOutput(log.DefaultLogger.Writer())
+			log.DefaultLogger.SetOutput(&output)
+			u := updater{firstDiff: tc.first, marker: tc.marker, sigc: make(chan os.Signal, 1)}
+			u.sigc <- tc.signal
+			err := u.importLoop(nil)
+			if tc.first.Filename == "" && tc.marker == nil {
+				if err != nil || strings.TrimSpace(output.String()) != "[info] Exiting on "+tc.signalName {
+					t.Fatalf("idle shutdown: err=%v, log=%q", err, output.String())
+				}
+			} else if !errors.Is(err, StopImport) || !strings.Contains(err.Error(), tc.signalName) || output.Len() != 0 {
+				t.Errorf("expected a single interruption error naming %s: err=%v, log=%q", tc.signalName, err, output.String())
+			}
+		})
 	}
 }

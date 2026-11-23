@@ -207,12 +207,12 @@ func importDiffFile(
 	}
 
 	parseProgress.Stop()
-	step()
 
 	<-parseDone
 	if parseErr != nil {
 		return errors.Wrapf(parseErr, "parsing diff %s", oscFile)
 	}
+	step()
 
 	step = log.Step("Importing added/modified elements")
 
