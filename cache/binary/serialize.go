@@ -3,7 +3,7 @@ package binary
 import (
 	"fmt"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 const coordFactor float64 = 11930464.7083 // ((2<<31)-1)/360.0

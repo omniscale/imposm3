@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 func TestTileList_ExpireNodesAdaptive(t *testing.T) {

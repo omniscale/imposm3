@@ -1,14 +1,15 @@
 package import_
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
 	"os"
 	"time"
 
-	"github.com/omniscale/go-osm/parser/pbf"
-	"github.com/omniscale/go-osm/state"
+	"github.com/omniscale/go-osm/v2/parser/pbf"
+	"github.com/omniscale/go-osm/v2/state"
 	"github.com/pkg/errors"
 )
 
@@ -20,7 +21,7 @@ func estimateFromPBF(filename string, before time.Duration, replicationURL strin
 	defer f.Close()
 
 	pbfparser := pbf.New(f, pbf.Config{})
-	header, err := pbfparser.Header()
+	header, err := pbfparser.Header(context.Background())
 
 	var timestamp time.Time
 	if err != nil {

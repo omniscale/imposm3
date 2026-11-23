@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/mapping/config"
 )
 

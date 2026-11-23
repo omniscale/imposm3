@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 func mknode(id int64) osm.Node {

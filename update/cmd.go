@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/omniscale/go-osm/replication"
-	"github.com/omniscale/go-osm/replication/diff"
-	diffstate "github.com/omniscale/go-osm/state"
+	"github.com/omniscale/go-osm/v2/replication"
+	"github.com/omniscale/go-osm/v2/replication/diff"
+	diffstate "github.com/omniscale/go-osm/v2/state"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/config"
 	"github.com/omniscale/imposm3/database"

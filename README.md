@@ -86,7 +86,7 @@ There are some dependencies:
 
 #### Compiler
 
-You need [Go](http://golang.org). 1.21 or higher is recommended.
+Building from source requires [Go](https://go.dev/) 1.26.11 or newer.
 
 #### C/C++ libraries
 

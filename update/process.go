@@ -1,15 +1,13 @@
 package update
 
 import (
-	"compress/gzip"
 	"context"
-	"io"
 	"os"
 
 	"github.com/pkg/errors"
 
-	osm "github.com/omniscale/go-osm"
-	"github.com/omniscale/go-osm/parser/diff"
+	osm "github.com/omniscale/go-osm/v2"
+	"github.com/omniscale/go-osm/v2/parser/diff"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	_ "github.com/omniscale/imposm3/database/postgis"
@@ -41,30 +39,18 @@ func importDiffFile(
 	if err != nil {
 		return errors.Wrap(err, "opening diff file")
 	}
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		f.Close()
-		return errors.Wrap(err, "initializing diff parser")
-	}
-
-	parser := diff.New(gz, config)
+	parser := diff.NewGZIP(f, config)
 	ctx, cancel := context.WithCancel(context.Background())
 	parseDone := make(chan struct{})
 	var parseErr error
 	go func() {
 		defer close(parseDone)
 		parseErr = parser.Parse(ctx)
-		if parseErr == nil {
-			_, parseErr = io.Copy(io.Discard, gz)
-		}
 	}()
 	defer func() {
 		cancel()
 		closeErr := f.Close() // interrupt any remaining reads on an early return
 		<-parseDone
-		if err := gz.Close(); err != nil && retErr == nil {
-			retErr = errors.Wrap(err, "closing gzip reader")
-		}
 		if closeErr != nil && retErr == nil {
 			retErr = errors.Wrap(closeErr, "closing diff file")
 		}

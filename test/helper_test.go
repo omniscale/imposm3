@@ -12,7 +12,7 @@ import (
 
 	"github.com/lib/pq/hstore"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/config"
 	"github.com/omniscale/imposm3/geom/geos"

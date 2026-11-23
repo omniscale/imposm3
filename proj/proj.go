@@ -3,7 +3,7 @@ package proj
 import (
 	"math"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 const pole = 6378137 * math.Pi // 20037508.342789244

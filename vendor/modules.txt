@@ -1,8 +1,10 @@
+# github.com/fsnotify/fsnotify v1.10.1
+## explicit; go 1.23
+github.com/fsnotify/fsnotify
+github.com/fsnotify/fsnotify/internal
 # github.com/gogo/protobuf v1.3.2
 ## explicit; go 1.15
-github.com/gogo/protobuf/gogoproto
 github.com/gogo/protobuf/proto
-github.com/gogo/protobuf/protoc-gen-gogo/descriptor
 # github.com/jmhodges/levigo v1.0.1-0.20191214093932-ed89ec741d96
 ## explicit; go 1.13
 github.com/jmhodges/levigo
@@ -14,28 +16,56 @@ github.com/lib/pq
 github.com/lib/pq/hstore
 github.com/lib/pq/oid
 github.com/lib/pq/scram
-# github.com/omniscale/go-osm v0.3.1 => ./go-osm
-## explicit; go 1.21.0
-github.com/omniscale/go-osm
-github.com/omniscale/go-osm/parser/diff
-github.com/omniscale/go-osm/parser/pbf
-github.com/omniscale/go-osm/parser/pbf/internal/osmpbf
-github.com/omniscale/go-osm/replication
-github.com/omniscale/go-osm/replication/diff
-github.com/omniscale/go-osm/replication/internal/source
-github.com/omniscale/go-osm/state
+# github.com/omniscale/go-osm/v2 v2.0.0
+## explicit; go 1.26.11
+github.com/omniscale/go-osm/v2
+github.com/omniscale/go-osm/v2/parser/diff
+github.com/omniscale/go-osm/v2/parser/internal/readerutil
+github.com/omniscale/go-osm/v2/parser/internal/xmlutil
+github.com/omniscale/go-osm/v2/parser/pbf
+github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf
+github.com/omniscale/go-osm/v2/replication
+github.com/omniscale/go-osm/v2/replication/diff
+github.com/omniscale/go-osm/v2/replication/internal/source
+github.com/omniscale/go-osm/v2/state
 # github.com/pkg/errors v0.9.1
 ## explicit
 github.com/pkg/errors
-# golang.org/x/sys v0.4.0
+# golang.org/x/sys v0.13.0
 ## explicit; go 1.17
 golang.org/x/sys/unix
+golang.org/x/sys/windows
+# google.golang.org/protobuf v1.36.12
+## explicit; go 1.23
+google.golang.org/protobuf/encoding/prototext
+google.golang.org/protobuf/encoding/protowire
+google.golang.org/protobuf/internal/descfmt
+google.golang.org/protobuf/internal/descopts
+google.golang.org/protobuf/internal/detrand
+google.golang.org/protobuf/internal/editiondefaults
+google.golang.org/protobuf/internal/encoding/defval
+google.golang.org/protobuf/internal/encoding/messageset
+google.golang.org/protobuf/internal/encoding/tag
+google.golang.org/protobuf/internal/encoding/text
+google.golang.org/protobuf/internal/errors
+google.golang.org/protobuf/internal/filedesc
+google.golang.org/protobuf/internal/filetype
+google.golang.org/protobuf/internal/flags
+google.golang.org/protobuf/internal/genid
+google.golang.org/protobuf/internal/impl
+google.golang.org/protobuf/internal/order
+google.golang.org/protobuf/internal/pragma
+google.golang.org/protobuf/internal/protolazy
+google.golang.org/protobuf/internal/set
+google.golang.org/protobuf/internal/strs
+google.golang.org/protobuf/internal/version
+google.golang.org/protobuf/proto
+google.golang.org/protobuf/reflect/protoreflect
+google.golang.org/protobuf/reflect/protoregistry
+google.golang.org/protobuf/runtime/protoiface
+google.golang.org/protobuf/runtime/protoimpl
 # gopkg.in/check.v1 v1.0.0-20190902080502-41f04d3bba15
 ## explicit
-# gopkg.in/fsnotify.v1 v1.4.7
-## explicit
-gopkg.in/fsnotify.v1
 # gopkg.in/yaml.v2 v2.4.0
 ## explicit; go 1.15
 gopkg.in/yaml.v2
-# github.com/omniscale/go-osm => ./go-osm

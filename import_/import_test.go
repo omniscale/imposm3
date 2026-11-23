@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/config"
 	"github.com/omniscale/imposm3/mapping"
@@ -51,7 +51,7 @@ func TestOverwriteCacheValidatesPbfHeader(t *testing.T) {
 		})
 	}
 
-	opts.Read = "../vendor/github.com/omniscale/go-osm/parser/pbf/monaco-20150428.osm.pbf"
+	opts.Read = "../vendor/github.com/omniscale/go-osm/v2/parser/pbf/monaco-20150428.osm.pbf"
 	counts, err := readPbf(opts, c, m, nil)
 	if err != nil {
 		t.Fatal(err)

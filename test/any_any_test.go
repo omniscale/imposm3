@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/lib/pq"
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"

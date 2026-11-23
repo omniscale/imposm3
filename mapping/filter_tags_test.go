@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 func TestFilters_require(t *testing.T) {

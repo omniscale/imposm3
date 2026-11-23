@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {

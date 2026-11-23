@@ -115,7 +115,7 @@ func TestFromPBF(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	state, err := estimateFromPBF("../vendor/github.com/omniscale/go-osm/parser/pbf/monaco-20150428.osm.pbf", time.Hour*24*3, "https://planet.openstreetmap.org/replication/day/", time.Hour*24)
+	state, err := estimateFromPBF("../vendor/github.com/omniscale/go-osm/v2/parser/pbf/monaco-20150428.osm.pbf", time.Hour*24*3, "https://planet.openstreetmap.org/replication/day/", time.Hour*24)
 	if err != nil {
 		t.Fatal(err)
 	}

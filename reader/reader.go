@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	osm "github.com/omniscale/go-osm"
-	"github.com/omniscale/go-osm/parser/pbf"
+	osm "github.com/omniscale/go-osm/v2"
+	"github.com/omniscale/go-osm/v2/parser/pbf"
 	osmcache "github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
@@ -118,8 +118,10 @@ func ReadPbfWithCache(
 		}
 	}()
 
+	ctx, fail := context.WithCancelCause(context.Background())
+	defer fail(nil)
 	parser := pbf.New(f, config)
-	header, err := parser.Header()
+	header, err := parser.Header(ctx)
 	if err != nil {
 		return errors.Wrapf(err, "parsing PBF header in %q", filename)
 	}
@@ -132,8 +134,6 @@ func ReadPbfWithCache(
 		log.Printf("[info] reading %s with data till %v", filename, header.Time.Local())
 	}
 
-	ctx, fail := context.WithCancelCause(context.Background())
-	defer fail(nil)
 	waitWriter := sync.WaitGroup{}
 
 	for i := 0; int64(i) < nWays; i++ {

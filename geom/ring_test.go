@@ -4,7 +4,7 @@ import (
 	"sort"
 	"testing"
 
-	osm "github.com/omniscale/go-osm"
+	osm "github.com/omniscale/go-osm/v2"
 )
 
 func TestRingMerge(t *testing.T) {
