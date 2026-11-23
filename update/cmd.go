@@ -298,6 +298,7 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 }
 
 func (u *updater) importDiff(seq replication.Sequence) error {
+	start := time.Now()
 	logName := seq.Filename
 	if seq.Sequence != 0 {
 		logName = "#" + strconv.FormatInt(int64(seq.Sequence), 10)
@@ -309,7 +310,6 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 	} else {
 		log.Printf("[info] Importing %s", logName)
 	}
-	finished := log.Step(fmt.Sprintf("Importing %s", logName))
 
 	var exptiles expire.Expireor
 	if u.tilelist != nil {
@@ -324,7 +324,7 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 			return errors.Wrapf(err, "finishing diff %s (%s)", logName, seq.Filename)
 		}
 	}
-	finished()
+	log.Printf("[step] Finished: Importing %s in %s", logName, time.Since(start))
 	return nil
 }
 

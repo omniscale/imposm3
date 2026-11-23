@@ -224,9 +224,14 @@ func TestComplete(t *testing.T) {
 		if state, err := diffstate.ParseFile(checkpoint); err != nil || state.Sequence != 2 {
 			t.Fatalf("expected first forced file to commit: %+v, %v", state, err)
 		}
-		if out, err := force(second); err != nil || !strings.Contains(string(out), "[warn] Importing supplied files with -force") ||
-			!strings.Contains(string(out), first) || !strings.Contains(string(out), "Importing #2") {
+		out, err := force(second)
+		output := string(out)
+		if err != nil || !strings.Contains(output, "[warn] Importing supplied files with -force") || !strings.Contains(output, first) {
 			t.Fatalf("expected logged override and replay of #2: %v\n%s", err, out)
+		}
+		if strings.Count(output, "Importing #2") != 2 || !strings.Contains(output, "[info] Importing #2 including changes till ") ||
+			!strings.Contains(output, "[step] Finished: Importing #2 in ") {
+			t.Errorf("expected one announcement and one completion for #2:\n%s", out)
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
 			t.Errorf("marker after successful forced import: %v", err)
