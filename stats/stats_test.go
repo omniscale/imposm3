@@ -54,7 +54,7 @@ func TestElementOutcomesLog(t *testing.T) {
 	s := NewStatsReporter()
 	s.MissingMember()
 	s.Stop()
-	if !strings.Contains(output.String(), "[info] Element outcomes: missing member=1, invalid geometry=0, outside limit=0\n") {
+	if !strings.Contains(output.String(), "[progress] Element outcomes: missing member=1, invalid geometry=0, outside limit=0\n") {
 		t.Errorf("unexpected element outcomes log: %s", output.String())
 	}
 }

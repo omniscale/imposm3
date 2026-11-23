@@ -42,6 +42,9 @@ func Main(usage func()) {
 	switch os.Args[1] {
 	case "import":
 		opts := config.ParseImport(os.Args[2:])
+		if opts.Base.Quiet {
+			log.SetMinLevel(log.LInfo)
+		}
 		if opts.Base.HTTPProfile != "" {
 			stats.StartHTTPPProf(opts.Base.HTTPProfile)
 		}
