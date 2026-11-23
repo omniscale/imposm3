@@ -247,6 +247,15 @@ If the publisher confirms that 101 was permanently skipped **and applying 102 to
 
 The presence of 102 alone cannot establish which edits it contains. If 101 contained edits that 102 omits, obtain the missing changes from the publisher. If those changes cannot be recovered or their coverage is uncertain, rebuild the cache and database together from a fresh extract for that feed. The ``-force`` option only replays earlier numbered files.
 
+Recovering an interrupted diff import
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If ``diff`` or ``run`` reports an interrupted import, look for ``diff-in-progress`` in the cache directory. It records the first sequence or filename in the unfinished transaction. With ``-commit-latest``, several diffs can share that transaction. Imposm clears the marker after the PostGIS commit, cache flush, and any replication checkpoint write succeed.
+
+Leave updates stopped while investigating. PostgreSQL can roll back a deleted row after Imposm has already removed the OSM element from LevelDB. Replaying the diff can then leave that row in PostGIS. A failure writing ``last.state.txt`` can also leave the checkpoint behind an already committed database.
+
+Restore the OSM cache, its reverse indexes, PostGIS, and the replication checkpoint from the same completed update, then resume from that checkpoint. If you have no matching backup and cannot establish consistency, rebuild from a fresh extract. An interruption just before marker removal can leave all three states consistent. Remove a remaining ``diff-in-progress`` file manually only after verifying or restoring that consistency. Both commands check the marker on startup, including ``diff -force``.
+
 Expire tiles
 ------------
 

@@ -28,58 +28,60 @@ import (
 const LastStateFilename = "last.state.txt"
 
 func Diff(baseOpts config.Base, files []string) {
-	if baseOpts.Quiet {
-		log.SetMinLevel(log.LInfo)
-	}
-
-	nextSeq, err := sequenceFromFiles(
-		files,
-		filepath.Join(baseOpts.DiffDir, LastStateFilename),
-		baseOpts.ForceDiffImport,
-	)
-	if err != nil {
-		log.Fatalf("[error] Checking diff files: %v", err)
-	}
-
-	if err := diffImportLoop(baseOpts, nextSeq); err != nil {
-		log.Fatalf("[error] Importing diffs: %v", err)
-	}
+	withUpdateCache(baseOpts, func(osmCache *cache.OSMCache) error {
+		nextSeq, err := sequenceFromFiles(files, filepath.Join(baseOpts.DiffDir, LastStateFilename), baseOpts.ForceDiffImport)
+		if err != nil {
+			return errors.Wrap(err, "checking diff files")
+		}
+		return diffImportLoop(baseOpts, osmCache, nextSeq)
+	})
 }
 
 func Run(baseOpts config.Base) {
+	withUpdateCache(baseOpts, func(osmCache *cache.OSMCache) error {
+		path := filepath.Join(baseOpts.DiffDir, LastStateFilename)
+		s, err := diffstate.ParseFile(path)
+		if err != nil {
+			return errors.Wrapf(err, "reading checkpoint %s", path)
+		}
+		replicationURL := baseOpts.ReplicationURL
+		if replicationURL == "" {
+			replicationURL = s.URL
+		}
+		if replicationURL == "" {
+			return errors.New("no replicationURL in last.state.txt or replication_url in -config")
+		}
+		log.Printf("[info] Starting replication from %s with %s interval", replicationURL, baseOpts.ReplicationInterval)
+
+		downloader := diff.NewDownloader(baseOpts.DiffDir, replicationURL, s.Sequence+1, baseOpts.ReplicationInterval)
+		defer downloader.Stop()
+		return diffImportLoop(baseOpts, osmCache, downloader.Sequences())
+	})
+}
+
+func withUpdateCache(baseOpts config.Base, apply func(*cache.OSMCache) error) {
 	if baseOpts.Quiet {
 		log.SetMinLevel(log.LInfo)
 	}
-
-	path := filepath.Join(baseOpts.DiffDir, LastStateFilename)
-	s, err := diffstate.ParseFile(path)
-	if err != nil {
-		log.Fatalf("[fatal] reading checkpoint %s: %v", path, err)
+	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
+	if err := osmCache.OpenExisting(); err != nil {
+		// A damaged or locked cache can still contain the start of the batch.
+		if markerErr := checkInterruptedDiff(baseOpts.CacheDir); markerErr != nil {
+			err = stderrors.Join(err, errors.Wrap(markerErr, "check whether another updater is running"))
+		}
+		log.Fatalf("[error] opening OSM cache: %v", err)
 	}
-	replicationURL := baseOpts.ReplicationURL
-	if replicationURL == "" {
-		replicationURL = s.URL
+	// Read the marker and checkpoint while holding the LevelDB writer lock.
+	err := checkInterruptedDiff(baseOpts.CacheDir)
+	if err == nil {
+		err = apply(osmCache)
 	}
-	if replicationURL == "" {
-		log.Fatal("[fatal] No replicationURL in last.state.txt " +
-			"or replication_url in -config")
-	}
-	log.Printf("[info] Starting replication from %s with %s interval", replicationURL, baseOpts.ReplicationInterval)
-
-	downloader := diff.NewDownloader(
-		baseOpts.DiffDir,
-		replicationURL,
-		s.Sequence+1,
-		baseOpts.ReplicationInterval,
-	)
-	err = diffImportLoop(baseOpts, downloader.Sequences())
-	downloader.Stop()
-	if err != nil {
+	if err := stderrors.Join(err, osmCache.Close()); err != nil {
 		log.Fatalf("[error] Importing diffs: %v", err)
 	}
 }
 
-func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) (retErr error) {
+func diffImportLoop(baseOpts config.Base, osmCache *cache.OSMCache, nextSeq <-chan replication.Sequence) (retErr error) {
 	var geometryLimiter *limit.Limiter
 	if baseOpts.LimitTo != "" {
 		var err error
@@ -95,12 +97,6 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) (
 		defer geometryLimiter.Close()
 		logReadLimitTo()
 	}
-
-	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
-	if err := osmCache.OpenExisting(); err != nil {
-		return errors.Wrapf(err, "opening OSM cache")
-	}
-	defer func() { retErr = stderrors.Join(retErr, osmCache.Close()) }()
 
 	diffCache := cache.NewDiffCache(baseOpts.CacheDir)
 	if err := diffCache.OpenExisting(); err != nil {
@@ -158,15 +154,17 @@ func diffImportLoop(baseOpts config.Base, nextSeq <-chan replication.Sequence) (
 		if err := db.Abort(); err != nil && !stderrors.Is(err, sql.ErrTxDone) {
 			retErr = stderrors.Join(retErr, errors.Wrap(err, "rolling back update transaction"))
 		}
+		if retErr != nil && u.markerWritten {
+			retErr = stderrors.Join(retErr, interruptedDiffError(u.markerPath(), u.batchStart()))
+		}
 	}()
 
 	if err := u.importLoop(nextSeq); err != nil {
 		return err
 	}
 
-	last := u.lastDiff
 	if err := u.flush(); err != nil {
-		return errors.Wrapf(err, "finishing diff %d (%s)", last.Sequence, last.Filename)
+		return errors.Wrapf(err, "finishing batch starting at %s", u.batchStart())
 	}
 	return nil
 }
@@ -177,7 +175,8 @@ type updater struct {
 	baseOpts       config.Base
 	commitEachDiff bool
 
-	lastDiff          replication.Sequence
+	firstDiff         replication.Sequence
+	markerWritten     bool
 	pendingCheckpoint *diffstate.DiffState
 
 	db              database.FullDB
@@ -191,15 +190,14 @@ type updater struct {
 }
 
 func (u *updater) flush() error {
-	if u.lastDiff.Filename == "" {
+	if u.firstDiff.Filename == "" {
 		return nil
 	}
 
-	defer func() {
-		// reset to prevent commit without import
-		u.lastDiff = replication.Sequence{}
-		u.pendingCheckpoint = nil
-	}()
+	// An empty diff still has a commit and may advance the checkpoint.
+	if err := u.markInProgress(); err != nil {
+		return err
+	}
 
 	if u.tilelist != nil {
 		err := u.tilelist.Flush()
@@ -210,20 +208,23 @@ func (u *updater) flush() error {
 	if err := u.db.End(); err != nil {
 		return errors.Wrapf(err, "unable to commit transaction")
 	}
-	if err := u.osmCache.Coords.Flush(); err != nil {
-		return errors.Wrapf(err, "flushing coords cache")
-	}
-	if err := u.diffCache.Flush(); err != nil {
-		return errors.Wrap(err, "flushing reverse indexes")
+	if err := cache.SyncDiff(u.osmCache, u.diffCache); err != nil {
+		return errors.Wrap(err, "PostGIS committed, flushing caches")
 	}
 
 	if u.pendingCheckpoint != nil {
 		lastStateFile := filepath.Join(u.baseOpts.DiffDir, LastStateFilename)
 		if err := markImported(u.pendingCheckpoint, lastStateFile); err != nil {
-			return errors.Wrapf(err, "writing checkpoint %s", lastStateFile)
+			return errors.Wrapf(err, "PostGIS committed, writing checkpoint %s", lastStateFile)
 		}
 	}
 
+	if err := u.clearMarker(); err != nil {
+		return errors.Wrap(err, "finishing committed diff, clearing recovery marker")
+	}
+	u.firstDiff = replication.Sequence{}
+	u.markerWritten = false
+	u.pendingCheckpoint = nil
 	return nil
 }
 
@@ -254,12 +255,12 @@ func (u *updater) importLoop(nextSeq <-chan replication.Sequence) error {
 				}
 				seq.Time = state.Time
 			}
-			if u.lastDiff.Filename == "" {
+			if u.firstDiff.Filename == "" {
 				if err := u.db.Begin(); err != nil {
 					return errors.Wrapf(err, "starting transaction for diff %d (%s)", seq.Sequence, seq.Filename)
 				}
+				u.firstDiff = seq
 			}
-			u.lastDiff = seq
 			if seq.Sequence != 0 {
 				u.pendingCheckpoint = &diffstate.DiffState{Sequence: seq.Sequence, Time: seq.Time}
 			}
@@ -292,7 +293,8 @@ func (u *updater) importDiff(seq replication.Sequence) error {
 	if u.tilelist != nil {
 		exptiles = u.tilelist
 	}
-	if err := importDiffFile(seq.Filename, u.db, u.tagmapping, u.baseOpts.Srid, u.geometryLimiter, exptiles, u.osmCache, u.diffCache); err != nil {
+	if err := importDiffFile(seq.Filename, u.db, u.tagmapping, u.baseOpts.Srid, u.geometryLimiter,
+		exptiles, u.osmCache, u.diffCache, u.markInProgress); err != nil {
 		return errors.Wrapf(err, "importing diff %s (%s)", logName, seq.Filename)
 	}
 	if seq.Latest || u.commitEachDiff {
@@ -358,5 +360,8 @@ func markImported(state *diffstate.DiffState, lastStateFile string) error {
 	if err != nil {
 		return errors.Wrapf(err, "unable to write last state")
 	}
-	return nil
+	if err := syncPath(lastStateFile); err != nil {
+		return err
+	}
+	return syncPath(filepath.Dir(lastStateFile))
 }

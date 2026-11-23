@@ -29,6 +29,7 @@ func importDiffFile(
 	expireor expire.Expireor,
 	osmCache *cache.OSMCache,
 	diffCache *cache.DiffCache,
+	beforeChanges func() error,
 ) (retErr error) {
 	diffs := make(chan osm.Diff)
 	config := diff.Config{
@@ -91,6 +92,12 @@ func importDiffFile(
 	}
 
 	for elem := range diffs {
+		if beforeChanges != nil {
+			if err := beforeChanges(); err != nil {
+				return err
+			}
+			beforeChanges = nil
+		}
 		if elem.Rel != nil {
 			relTagFilter.Filter(&elem.Rel.Tags)
 			parseProgress.AddRelations(1)

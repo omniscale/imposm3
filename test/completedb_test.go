@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -122,6 +123,91 @@ func TestComplete(t *testing.T) {
 		}
 		if ts.tableExists(t, ts.dbschemaProduction(), "osm_roads") != true {
 			t.Fatalf("table osm_roads does not exists in schema %s", ts.dbschemaProduction())
+		}
+	})
+
+	t.Run("InterruptedDiffBatch", func(t *testing.T) {
+		cacheDir, diffDir := t.TempDir(), t.TempDir()
+		if err := os.CopyFS(cacheDir, os.DirFS(ts.dir)); err != nil {
+			t.Fatal(err)
+		}
+		checkpoint := filepath.Join(diffDir, "last.state.txt")
+		initial := []byte("timestamp=2024-01-01T00\\:00\\:00Z\nsequenceNumber=1\n")
+		if err := os.WriteFile(checkpoint, initial, 0644); err != nil {
+			t.Fatal(err)
+		}
+		var data bytes.Buffer
+		gz := gzip.NewWriter(&data)
+		if _, err := fmt.Fprint(gz, `<osmChange><delete><way id="20001"/></delete></osmChange>`); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		first, second := filepath.Join(diffDir, "local.osc.gz"), filepath.Join(diffDir, "002.osc.gz")
+		for _, path := range []string{first, second} {
+			if err := os.WriteFile(path, data.Bytes(), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := diffstate.WriteFile(filepath.Join(diffDir, "002.state.txt"), &diffstate.DiffState{Sequence: 2, Time: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		common := []string{"-cachedir", cacheDir, "-diffdir", diffDir, "-mapping", ts.config.mappingFileName,
+			"-connection", ts.config.connection, "-dbschema-production", ts.dbschemaProduction()}
+		args := append([]string{"diff", "-commit-latest"}, common...)
+		cmd := exec.CommandContext(ctx, os.Args[0], append(args, first, second, "/dev/stdin")...)
+		// Keep the third file open so the first two are applied but uncommitted.
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		scanner := bufio.NewScanner(stderr)
+		for scanner.Scan() {
+			if strings.Contains(scanner.Text(), "Importing /dev/stdin") {
+				break
+			}
+		}
+		if err := cmd.Process.Kill(); err != nil {
+			t.Error(err)
+		}
+		if err := cmd.Wait(); err == nil || ctx.Err() != nil || !strings.Contains(scanner.Text(), "Importing /dev/stdin") {
+			t.Fatalf("failed to interrupt the open batch: %v, last output %q", err, scanner.Text())
+		}
+		if got, err := os.ReadFile(checkpoint); err != nil || !bytes.Equal(got, initial) {
+			t.Fatalf("checkpoint after interruption: %q, %v", got, err)
+		}
+		c := cache.NewOSMCache(cacheDir)
+		if err := c.OpenExisting(); err != nil {
+			t.Fatal(err)
+		}
+		_, wayErr := c.Ways.GetWay(20001)
+		if err := c.Close(); err != nil || wayErr != cache.ErrNotFound {
+			t.Fatalf("expected deleted way in cache: lookup %v, close %v", wayErr, err)
+		}
+		if ts.query(t, "osm_roads", 20001, nil).missing {
+			t.Fatal("expected PostGIS rollback to restore the road")
+		}
+		for _, command := range []string{"diff", "run"} {
+			args := append([]string{command}, common...)
+			if command == "diff" {
+				args = append(args, "-force", second)
+			}
+			out, err := exec.CommandContext(ctx, os.Args[0], args...).CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "interrupted diff import") ||
+				!strings.Contains(string(out), first) || !strings.Contains(string(out), filepath.Join(cacheDir, "diff-in-progress")) {
+				t.Errorf("%s restart should identify the first unnumbered diff: %v\n%s", command, err, out)
+			}
 		}
 	})
 
@@ -566,6 +652,9 @@ func TestComplete(t *testing.T) {
 		}
 		if got.Sequence != next.Sequence || !got.Time.Equal(next.Time) || got.URL != previous.URL {
 			t.Errorf("checkpoint after mixed batch: %+v", got)
+		}
+		if _, err := os.Stat(filepath.Join(ts.dir, "diff-in-progress")); !os.IsNotExist(err) {
+			t.Errorf("recovery marker after successful commit: %v", err)
 		}
 	})
 
@@ -1019,12 +1108,17 @@ func TestComplete(t *testing.T) {
 			name, changes, rejectTable, want string
 		}{
 			{"Parser", "", "", "checksum"},
+			{"MarkerWrite", createRoad, "", "diff-in-progress"},
 			{"Insert", createRoad, "osm_roads", "osm_roads"},
 			{"Generalize", createRoad, "osm_roads_gen1", "updating generalized tables"},
-			{"Checkpoint", "", "", "writing checkpoint"},
+			{"Checkpoint", createRoad, "", "writing checkpoint"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				dir := t.TempDir()
+				cacheDir := t.TempDir()
+				if err := os.CopyFS(cacheDir, os.DirFS(ts.dir)); err != nil {
+					t.Fatal(err)
+				}
 				path := filepath.Join(dir, "002.osc.gz")
 				checkpoint := filepath.Join(dir, "last.state.txt")
 				state := "timestamp=2024-01-01T00\\:00\\:00Z\nsequenceNumber="
@@ -1053,6 +1147,11 @@ func TestComplete(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if tc.name == "MarkerWrite" {
+					if err := os.Mkdir(filepath.Join(cacheDir, "diff-in-progress~"), 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if tc.rejectTable != "" {
 					table := ts.dbschemaProduction() + "." + tc.rejectTable
 					if _, err := ts.db.Exec(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT reject_road CHECK (osm_id <> %d)", table, road)); err != nil {
@@ -1066,7 +1165,7 @@ func TestComplete(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 				defer cancel()
-				out, err := exec.CommandContext(ctx, os.Args[0], "diff", "-cachedir", ts.dir, "-diffdir", dir,
+				out, err := exec.CommandContext(ctx, os.Args[0], "diff", "-cachedir", cacheDir, "-diffdir", dir,
 					"-mapping", ts.config.mappingFileName, "-connection", ts.config.connection,
 					"-dbschema-production", ts.dbschemaProduction(), path).CombinedOutput()
 				if _, ok := err.(*exec.ExitError); !ok || ctx.Err() != nil {
@@ -1081,8 +1180,26 @@ func TestComplete(t *testing.T) {
 				if err != nil || string(got) != state+"1\n" {
 					t.Errorf("checkpoint after failure: %q, %v", got, err)
 				}
-				if r := ts.query(t, "osm_roads", road, nil); !r.missing {
-					t.Error("failed diff committed its road")
+				if r := ts.query(t, "osm_roads", road, nil); r.missing != (tc.name != "Checkpoint") {
+					t.Errorf("road missing after %s failure: %v", tc.name, r.missing)
+				}
+				marker := filepath.Join(cacheDir, "diff-in-progress")
+				record, err := os.ReadFile(marker)
+				if tc.name == "Parser" || tc.name == "MarkerWrite" {
+					if !os.IsNotExist(err) {
+						t.Errorf("unexpected marker %q, %v", record, err)
+					}
+					c := cache.NewOSMCache(cacheDir)
+					if err := c.OpenExisting(); err != nil {
+						t.Fatal(err)
+					}
+					_, wayErr := c.Ways.GetWay(road)
+					if err := c.Close(); err != nil || wayErr != cache.ErrNotFound {
+						t.Errorf("cache after failure before applying diff: lookup %v, close %v", wayErr, err)
+					}
+				} else if err != nil || !strings.Contains(string(record), "#2") ||
+					!strings.Contains(string(out), "restore") || !strings.Contains(string(out), marker) {
+					t.Errorf("expected recovery instructions and marker for #2, got %q, %v\n%s", record, err, out)
 				}
 			})
 		}

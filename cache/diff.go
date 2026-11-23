@@ -66,6 +66,31 @@ func (c *DiffCache) Flush() error {
 	return nil
 }
 
+// SyncDiff flushes a completed update batch before its checkpoint is published.
+// A synchronous empty batch syncs each LevelDB log without syncing every edit.
+func SyncDiff(osmCache *OSMCache, diffCache *DiffCache) error {
+	if err := osmCache.Coords.Flush(); err != nil {
+		return err
+	}
+	if err := diffCache.Flush(); err != nil {
+		return err
+	}
+	opts := levigo.NewWriteOptions()
+	defer opts.Close()
+	opts.SetSync(true)
+	batch := levigo.NewWriteBatch()
+	defer batch.Close()
+	for _, store := range []*cache{
+		&osmCache.Coords.cache, &osmCache.Nodes.cache, &osmCache.Ways.cache, &osmCache.Relations.cache,
+		&diffCache.Coords.cache, &diffCache.CoordsRel.cache, &diffCache.Ways.cache,
+	} {
+		if err := store.db.Write(opts, batch); err != nil {
+			return store.storeError("syncing", err)
+		}
+	}
+	return nil
+}
+
 func (c *DiffCache) Open() error {
 	return c.open(true)
 }
