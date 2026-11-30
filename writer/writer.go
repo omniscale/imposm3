@@ -66,7 +66,7 @@ func (writer *OsmElemWriter) StartContext(ctx context.Context, fail context.Canc
 	writer.ctx, writer.fail = ctx, fail
 	concurrency := 1
 	if writer.concurrent {
-		concurrency = runtime.NumCPU()
+		concurrency = runtime.GOMAXPROCS(0)
 	}
 	for i := 0; i < concurrency; i++ {
 		writer.wg.Go(writer.writer.loop)

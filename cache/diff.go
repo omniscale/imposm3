@@ -635,7 +635,7 @@ func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
 	putc := make(chan writeBunchItem)
 	loadc := make(chan loadBunchItem)
 
-	for i := 0; i < runtime.NumCPU(); i++ {
+	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
 			for item := range loadc {
 				keyBuf := idToKeyBuf(item.bunchID)

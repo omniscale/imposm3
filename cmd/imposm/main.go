@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 
 	"github.com/omniscale/imposm3"
@@ -26,10 +25,6 @@ func PrintCmds() {
 }
 
 func Main(usage func()) {
-	if os.Getenv("GOMAXPROCS") == "" {
-		runtime.GOMAXPROCS(runtime.NumCPU())
-	}
-
 	if len(os.Args) <= 1 {
 		usage()
 		os.Exit(1)

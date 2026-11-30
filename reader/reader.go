@@ -21,7 +21,6 @@ import (
 )
 
 var skipCoords, skipNodes, skipWays bool
-var nWays, nRels, nNodes, nCoords int64
 
 func init() {
 	if os.Getenv("IMPOSM_SKIP_COORDS") != "" {
@@ -32,16 +31,6 @@ func init() {
 	}
 	if os.Getenv("IMPOSM_SKIP_WAYS") != "" {
 		skipWays = true
-	}
-	if procConf := os.Getenv("IMPOSM_READ_PROCS"); procConf != "" {
-		parts := strings.Split(procConf, ":")
-		// parts[0] -> nParser, not used
-		nRels, _ = strconv.ParseInt(parts[1], 10, 32)
-		nWays, _ = strconv.ParseInt(parts[2], 10, 32)
-		nNodes, _ = strconv.ParseInt(parts[3], 10, 32)
-		nCoords, _ = strconv.ParseInt(parts[3], 10, 32)
-	} else {
-		_, nRels, nWays, nNodes, nCoords = readersForCpus(runtime.NumCPU())
 	}
 }
 
@@ -78,11 +67,23 @@ func ReadPbfWithCache(
 		withLimiter = true
 	}
 
+	procs := runtime.GOMAXPROCS(0)
+	_, nRels, nWays, nNodes, nCoords := readersForCpus(procs)
+	if procConf := os.Getenv("IMPOSM_READ_PROCS"); procConf != "" {
+		parts := strings.Split(procConf, ":")
+		// parts[0] -> nParser, not used
+		nRels, _ = strconv.ParseInt(parts[1], 10, 32)
+		nWays, _ = strconv.ParseInt(parts[2], 10, 32)
+		nNodes, _ = strconv.ParseInt(parts[3], 10, 32)
+		nCoords = nNodes
+	}
+
 	config := pbf.Config{
-		Coords:    coords,
-		Nodes:     nodes,
-		Ways:      ways,
-		Relations: relations,
+		Concurrency: procs,
+		Coords:      coords,
+		Nodes:       nodes,
+		Ways:        ways,
+		Relations:   relations,
 	}
 
 	// wait for all coords/nodes to be processed before continuing with
