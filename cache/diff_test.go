@@ -158,6 +158,64 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 	}
 }
 
+func TestLinearImportWayAndRelationRefs(t *testing.T) {
+	index := NewDiffCache(t.TempDir())
+	if err := index.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+	index.StartLinearImport(nil)
+
+	// Both member types span several messages. Reuse the input after each
+	// submission and merge the second parent's refs into the flushed bunches.
+	const numNodes = 513
+	for _, parent := range []int64{42, 43} {
+		way := osm.Way{Nodes: make([]osm.Node, numNodes)}
+		way.ID = parent
+		members := make([]osm.Member, 0, 2*numNodes)
+		for i := range way.Nodes {
+			id := int64(i + 1)
+			way.Nodes[i].ID = id
+			members = append(members, osm.Member{ID: id, Type: osm.NodeMember},
+				osm.Member{ID: id + 1000, Type: osm.WayMember})
+		}
+		if err := index.Coords.AddFromWay(&way); err != nil {
+			t.Fatal(err)
+		}
+		if err := index.CoordsRel.AddFromMembers(parent, members); err != nil {
+			t.Fatal(err)
+		}
+		if err := index.Ways.AddFromMembers(parent, members); err != nil {
+			t.Fatal(err)
+		}
+		clear(way.Nodes)
+		clear(members)
+		if parent == 42 {
+			if err := index.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := index.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := index.OpenExisting(); err != nil {
+		t.Fatal(err)
+	}
+	want := []int64{42, 43}
+	for id := int64(1); id <= numNodes; id++ {
+		if got := index.Coords.Get(id); !slices.Equal(got, want) {
+			t.Fatalf("node %d has way refs %v, want %v", id, got, want)
+		}
+		if got := index.CoordsRel.Get(id); !slices.Equal(got, want) {
+			t.Fatalf("node %d has relation refs %v, want %v", id, got, want)
+		}
+		if got := index.Ways.Get(id + 1000); !slices.Equal(got, want) {
+			t.Fatalf("way %d has relation refs %v, want %v", id+1000, got, want)
+		}
+	}
+}
+
 func TestWriteDiff(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)

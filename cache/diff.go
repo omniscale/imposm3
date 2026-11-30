@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -157,8 +157,8 @@ func (c *DiffCache) Remove() error {
 
 const bufferSize = 64 * 1024
 
-type idRef struct {
-	id  int64
+type refBatch struct {
+	ids []int64
 	ref int64
 }
 
@@ -236,9 +236,8 @@ type bunchRefCache struct {
 	ctx          context.Context
 	fail         context.CancelCauseFunc
 	onError      func(error)
-	buffer       idRefBunches
 	write        chan idRefBunches
-	addc         chan idRef
+	addc         chan refBatch
 	waitAdd      sync.WaitGroup
 	waitWrite    sync.WaitGroup
 }
@@ -336,8 +335,18 @@ func (index *bunchRefCache) Add(id, ref int64) error {
 	return index.addBunchRefs(&bunch, []int64{id}, ref)
 }
 
-// addRefs takes ownership of ids so it can group them without reordering OSM elements.
+// addRefs takes ownership of ids. A bulk import may process them after it returns.
 func (index *bunchRefCache) addRefs(ids []int64, ref int64) error {
+	if index.linearImport {
+		for chunk := range slices.Chunk(ids, 256) {
+			select {
+			case index.addc <- refBatch{ids: chunk, ref: ref}:
+			case <-index.ctx.Done():
+				return context.Cause(index.ctx)
+			}
+		}
+		return nil
+	}
 	if !slices.IsSorted(ids) {
 		slices.Sort(ids)
 	}
@@ -484,16 +493,6 @@ func (index *bunchRefCache) Delete(id int64) error {
 }
 
 func (index *CoordsRefIndex) AddFromWay(way *osm.Way) error {
-	if index.linearImport {
-		for _, node := range way.Nodes {
-			select {
-			case index.addc <- idRef{id: node.ID, ref: way.ID}:
-			case <-index.ctx.Done():
-				return context.Cause(index.ctx)
-			}
-		}
-		return nil
-	}
 	ids := make([]int64, len(way.Nodes))
 	for i, node := range way.Nodes {
 		ids[i] = node.ID
@@ -527,23 +526,15 @@ func (index *bunchRefCache) addFromMembers(relID int64, members []osm.Member, me
 		if member.Type != memberType {
 			continue
 		}
-		if index.linearImport {
-			select {
-			case index.addc <- idRef{id: member.ID, ref: relID}:
-			case <-index.ctx.Done():
-				return context.Cause(index.ctx)
-			}
-		} else {
-			ids = append(ids, member.ID)
-		}
+		ids = append(ids, member.ID)
 	}
 	return index.addRefs(ids, relID)
 }
 
-// StartLinearImport batches writes to the way and coordinate indexes. Workers
+// StartLinearImport batches writes to the reverse indexes. Workers
 // report their first write failure to the import, even if no more refs are added.
 func (c *DiffCache) StartLinearImport(onError func(error)) {
-	for _, index := range []*bunchRefCache{c.Ways.bunchRefCache, c.Coords.bunchRefCache} {
+	for _, index := range []*bunchRefCache{c.Coords.bunchRefCache, c.CoordsRel.bunchRefCache, c.Ways.bunchRefCache} {
 		index.onError = onError
 		index.SetLinearImport(true)
 	}
@@ -559,8 +550,7 @@ func (index *bunchRefCache) SetLinearImport(val bool) error {
 	if val {
 		index.ctx, index.fail = context.WithCancelCause(context.Background())
 		index.write = make(chan idRefBunches, 2)
-		index.addc = make(chan idRef, 1024)
-		index.buffer = make(idRefBunches, bufferSize)
+		index.addc = make(chan refBatch, 1024)
 		index.waitWrite.Add(1)
 		index.waitAdd.Add(1)
 
@@ -598,81 +588,44 @@ func (index *bunchRefCache) writer() {
 }
 
 func (index *bunchRefCache) dispatch() {
-	for idRef := range index.addc {
-		index.buffer.add(index.getBunchID(idRef.id), idRef.id, idRef.ref)
-		if len(index.buffer) >= bufferSize {
-			index.write <- index.buffer
+	buffer := make(idRefBunches)
+	for batch := range index.addc {
+		for _, id := range batch.ids {
+			buffer.add(index.getBunchID(id), id, batch.ref)
+		}
+		if len(buffer) >= bufferSize {
+			index.write <- buffer
 			select {
-			case index.buffer = <-idRefBunchesPool:
+			case buffer = <-idRefBunchesPool:
 			default:
-				index.buffer = make(idRefBunches, bufferSize)
+				buffer = make(idRefBunches, bufferSize)
 			}
 		}
 	}
-	if len(index.buffer) > 0 {
-		index.write <- index.buffer
-		index.buffer = nil
+	if len(buffer) > 0 {
+		index.write <- buffer
 	}
 	index.waitAdd.Done()
-}
-
-type loadBunchItem struct {
-	bunchID int64
-	bunch   idRefBunch
-}
-
-type writeBunchItem struct {
-	bunchIDBuf []byte
-	data       []byte
-	err        error
 }
 
 func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
 	batch := levigo.NewWriteBatch()
 	defer batch.Close()
 
-	wg := sync.WaitGroup{}
-	putc := make(chan writeBunchItem)
-	loadc := make(chan loadBunchItem)
-
-	for range runtime.GOMAXPROCS(0) {
-		wg.Go(func() {
-			for item := range loadc {
-				keyBuf := idToKeyBuf(item.bunchID)
-				data, err := index.loadMergeMarshal(keyBuf, item.bunch.idRefs)
-				putc <- writeBunchItem{keyBuf, data, err}
-			}
-		})
-	}
-
-	go func() {
-		for bunchID, bunch := range idRefs {
-			loadc <- loadBunchItem{bunchID, bunch}
+	for _, bunchID := range slices.Sorted(maps.Keys(idRefs)) {
+		key := idToKeyBuf(bunchID)
+		data, err := index.loadMergeMarshal(key, idRefs[bunchID].idRefs)
+		if err != nil {
+			return err
 		}
-		close(loadc)
-		wg.Wait()
-		close(putc)
-	}()
-
-	var firstErr error
-	for item := range putc {
-		if item.err != nil {
-			if firstErr == nil {
-				firstErr = item.err
-			}
-			continue
-		}
-		batch.Put(item.bunchIDBuf, item.data)
-		bytePool.release(item.data)
+		batch.Put(key, data)
+		bytePool.release(data)
 	}
 
 	clear(idRefs)
 	select {
 	case idRefBunchesPool <- idRefs:
 	default:
-	}
-	if firstErr != nil {
-		return firstErr
 	}
 	return index.cache.write(batch)
 }
