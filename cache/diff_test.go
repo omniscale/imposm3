@@ -11,6 +11,15 @@ import (
 	"github.com/omniscale/imposm3/element"
 )
 
+func (index *bunchRefCache) mustGetRefs(t *testing.T, id int64) []int64 {
+	t.Helper()
+	refs, err := index.GetRefs(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return refs
+}
+
 func TestDiffCache(t *testing.T) {
 
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
@@ -42,10 +51,10 @@ func TestDiffCache(t *testing.T) {
 
 	cache.DeleteFromWay(&w1)
 
-	if ids := cache.Get(1000); len(ids) != 0 {
+	if ids := cache.mustGetRefs(t, 1000); len(ids) != 0 {
 		t.Fatal(ids)
 	}
-	if ids := cache.Get(1002); len(ids) != 1 {
+	if ids := cache.mustGetRefs(t, 1002); len(ids) != 1 {
 		t.Fatal(ids)
 	}
 
@@ -78,7 +87,7 @@ func TestConcurrentRefAdds(t *testing.T) {
 	wg.Wait()
 
 	for _, node := range nodes {
-		if got := index.Get(node.ID); !slices.Equal(got, wayIDs) {
+		if got := index.mustGetRefs(t, node.ID); !slices.Equal(got, wayIDs) {
 			t.Fatalf("node %d: got way refs %v, want %v", node.ID, got, wayIDs)
 		}
 	}
@@ -98,15 +107,15 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 	for _, id := range nodeIDs {
 		way.Nodes = append(way.Nodes, osm.Node{Element: osm.Element{ID: id}})
 	}
-	if err := index.Coords.Add(64, 42); err != nil {
+	if err := index.Coords.addRefs([]int64{64}, 42); err != nil {
 		t.Fatal(err)
 	}
-	if err := index.Coords.Add(65, 99); err != nil {
+	if err := index.Coords.addRefs([]int64{65}, 99); err != nil {
 		t.Fatal(err)
 	}
 	index.Coords.AddFromWay(&way)
 
-	// Get(130) would hide any entries carried over from the previous bunch.
+	// Looking up node 130 alone would hide any entries carried over from the previous bunch.
 	key := idToKeyBuf(index.Coords.getBunchID(130))
 	data, err := index.Coords.db.Get(index.Coords.ro, key)
 	if err != nil {
@@ -125,7 +134,7 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 		if id == 65 {
 			want = []int64{42, 99}
 		}
-		if got := index.Coords.Get(id); !slices.Equal(got, want) {
+		if got := index.Coords.mustGetRefs(t, id); !slices.Equal(got, want) {
 			t.Fatalf("node %d: got way refs %v, want %v", id, got, want)
 		}
 	}
@@ -149,10 +158,10 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 		case osm.NodeMember:
 			nodes = []int64{50}
 		}
-		if got := index.Ways.Get(m.ID); !slices.Equal(got, ways) {
+		if got := index.Ways.mustGetRefs(t, m.ID); !slices.Equal(got, ways) {
 			t.Fatalf("member %d: got way-to-relation refs %v, want %v", m.ID, got, ways)
 		}
-		if got := index.CoordsRel.Get(m.ID); !slices.Equal(got, nodes) {
+		if got := index.CoordsRel.mustGetRefs(t, m.ID); !slices.Equal(got, nodes) {
 			t.Fatalf("member %d: got node-to-relation refs %v, want %v", m.ID, got, nodes)
 		}
 	}
@@ -204,13 +213,13 @@ func TestLinearImportWayAndRelationRefs(t *testing.T) {
 	}
 	want := []int64{42, 43}
 	for id := int64(1); id <= numNodes; id++ {
-		if got := index.Coords.Get(id); !slices.Equal(got, want) {
+		if got := index.Coords.mustGetRefs(t, id); !slices.Equal(got, want) {
 			t.Fatalf("node %d has way refs %v, want %v", id, got, want)
 		}
-		if got := index.CoordsRel.Get(id); !slices.Equal(got, want) {
+		if got := index.CoordsRel.mustGetRefs(t, id); !slices.Equal(got, want) {
 			t.Fatalf("node %d has relation refs %v, want %v", id, got, want)
 		}
-		if got := index.Ways.Get(id + 1000); !slices.Equal(got, want) {
+		if got := index.Ways.mustGetRefs(t, id+1000); !slices.Equal(got, want) {
 			t.Fatalf("way %d has relation refs %v, want %v", id+1000, got, want)
 		}
 	}
@@ -229,14 +238,18 @@ func TestWriteDiff(t *testing.T) {
 
 	for w := range 5 {
 		for n := range 200 {
-			cache.Add(int64(n), int64(w))
+			if err := cache.addRefs([]int64{int64(n)}, int64(w)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
-	cache.SetLinearImport(false)
+	if err := cache.SetLinearImport(false); err != nil {
+		t.Fatal(err)
+	}
 
 	for n := range 200 {
-		refs := cache.Get(int64(n))
+		refs := cache.mustGetRefs(t, int64(n))
 		if len(refs) != 5 {
 			t.Fatal(refs)
 		}
@@ -258,7 +271,9 @@ func BenchmarkWriteDiff(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		for w := range 5 {
 			for n := range 200 {
-				cache.Add(int64(n), int64(w))
+				if err := cache.addRefs([]int64{int64(n)}, int64(w)); err != nil {
+					b.Fatal(err)
+				}
 			}
 		}
 		cache.Flush()

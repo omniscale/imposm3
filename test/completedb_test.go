@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,17 @@ import (
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/proj"
 )
+
+func assertRefs(t *testing.T, getRefs func(int64) ([]int64, error), id int64, want ...int64) {
+	t.Helper()
+	refs, err := getRefs(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(refs, want) {
+		t.Errorf("refs for %d: got %v, want %v", id, refs, want)
+	}
+}
 
 func TestComplete(t *testing.T) {
 	if testing.Short() {
@@ -111,9 +123,7 @@ func TestComplete(t *testing.T) {
 		}
 		index := ts.diffCache(t)
 		defer index.Close()
-		if refs := index.Coords.Get(20001); len(refs) != 1 || refs[0] != 20001 {
-			t.Fatalf("reading way references after failed write: %v", refs)
-		}
+		assertRefs(t, index.Coords.GetRefs, 20001, 20001)
 	})
 
 	t.Run("Deploy", func(t *testing.T) {
@@ -384,12 +394,8 @@ func TestComplete(t *testing.T) {
 
 		cache := ts.diffCache(t)
 		defer cache.Close()
-		if ids := cache.Coords.Get(20001); len(ids) != 1 || ids[0] != 20001 {
-			t.Error("node does not references way")
-		}
-		if ids := cache.Coords.Get(20002); len(ids) != 1 || ids[0] != 20001 {
-			t.Error("node does not references way")
-		}
+		assertRefs(t, cache.Coords.GetRefs, 20001, 20001)
+		assertRefs(t, cache.Coords.GetRefs, 20002, 20001)
 
 		ts.assertRecords(t, []checkElem{
 			{"osm_roads", 20001, "residential", nil},
@@ -402,9 +408,7 @@ func TestComplete(t *testing.T) {
 
 		cache := ts.diffCache(t)
 		defer cache.Close()
-		if ids := cache.Ways.Get(21001); len(ids) != 1 || ids[0] != 21001 {
-			t.Error("way does not references relation")
-		}
+		assertRefs(t, cache.Ways.GetRefs, 21001, 21001)
 
 		ts.assertRecords(t, []checkElem{
 			{"osm_roads", 21001, "residential", nil},
@@ -816,12 +820,8 @@ func TestComplete(t *testing.T) {
 
 		diffCache := ts.diffCache(t)
 		defer diffCache.Close()
-		if ids := diffCache.Ways.Get(15001); len(ids) != 1 || ids[0] != 15001 {
-			t.Error("way does not references relation")
-		}
-		if ids := diffCache.Ways.Get(15002); len(ids) != 1 || ids[0] != 15001 {
-			t.Error("way does not references relation")
-		}
+		assertRefs(t, diffCache.Ways.GetRefs, 15001, 15001)
+		assertRefs(t, diffCache.Ways.GetRefs, 15002, 15001)
 
 		ts.assertRecords(t, []checkElem{
 			{"osm_landusages", 15001, Missing, nil},
@@ -835,12 +835,8 @@ func TestComplete(t *testing.T) {
 
 		diffCache := ts.diffCache(t)
 		defer diffCache.Close()
-		if ids := diffCache.Ways.Get(16001); len(ids) != 1 || ids[0] != 16001 {
-			t.Error("way does not references relation")
-		}
-		if ids := diffCache.Ways.Get(16002); len(ids) != 0 {
-			t.Error("way references relation")
-		}
+		assertRefs(t, diffCache.Ways.GetRefs, 16001, 16001)
+		assertRefs(t, diffCache.Ways.GetRefs, 16002)
 
 		cache := ts.cache(t)
 		defer cache.Close()
@@ -871,9 +867,7 @@ func TestComplete(t *testing.T) {
 
 		diffCache := ts.diffCache(t)
 		defer diffCache.Close()
-		if ids := diffCache.Coords.Get(20001); len(ids) != 0 {
-			t.Error("node references way")
-		}
+		assertRefs(t, diffCache.Coords.GetRefs, 20001)
 		c := ts.cache(t)
 		defer c.Close()
 		_, err := c.Coords.GetCoord(20002)
@@ -892,9 +886,7 @@ func TestComplete(t *testing.T) {
 
 		diffCache := ts.diffCache(t)
 		defer diffCache.Close()
-		if ids := diffCache.Ways.Get(21001); len(ids) != 0 {
-			t.Error("way references relation")
-		}
+		assertRefs(t, diffCache.Ways.GetRefs, 21001)
 
 		ts.assertRecords(t, []checkElem{
 			{"osm_roads", 21001, "residential", nil},

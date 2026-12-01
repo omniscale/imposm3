@@ -91,7 +91,10 @@ func collectWays(osmCache *cache.OSMCache, diffCache *cache.DiffCache, ids []int
 				ws[sid].Nodes = collectNodes(osmCache, nil, w.Refs, false)
 			}
 			if deps {
-				rels := diffCache.Ways.Get(id)
+				rels, err := diffCache.Ways.GetRefs(id)
+				if err != nil {
+					log.Fatalf("[error] Reading relation references for way %d: %v", id, err)
+				}
 				if len(rels) != 0 {
 					ws[sid].Relations = collectRelations(osmCache, rels, false)
 				}
@@ -120,7 +123,10 @@ func collectNodes(osmCache *cache.OSMCache, diffCache *cache.DiffCache, ids []in
 		if n != nil {
 			ns[sid] = &node{*n, nil}
 			if deps {
-				ways := diffCache.Coords.Get(id)
+				ways, err := diffCache.Coords.GetRefs(id)
+				if err != nil {
+					log.Fatalf("[error] Reading way references for node %d: %v", id, err)
+				}
 				if len(ways) != 0 {
 					ns[sid].Ways = collectWays(osmCache, diffCache, ways, false, true)
 				}

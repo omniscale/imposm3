@@ -307,14 +307,6 @@ func (index *bunchRefCache) Close() error {
 	return err
 }
 
-func (index *bunchRefCache) Get(id int64) []int64 {
-	refs, err := index.GetRefs(id)
-	if err != nil {
-		panic(err)
-	}
-	return refs
-}
-
 func (index *bunchRefCache) GetRefs(id int64) ([]int64, error) {
 	if index.linearImport {
 		panic("programming error: get not supported in linearImport mode")
@@ -328,11 +320,6 @@ func (index *bunchRefCache) GetRefs(id int64) ([]int64, error) {
 		return slices.Clone(entry.Refs), nil
 	}
 	return nil, nil
-}
-
-func (index *bunchRefCache) Add(id, ref int64) error {
-	bunch := idRefBunch{id: index.getBunchID(id)}
-	return index.addBunchRefs(&bunch, []int64{id}, ref)
 }
 
 // addRefs takes ownership of ids. A bulk import may process them after it returns.
@@ -541,7 +528,7 @@ func (c *DiffCache) StartLinearImport(onError func(error)) {
 }
 
 // SetLinearImport optimizes the cache for write operations.
-// Get/Delete operations will panic during linear import.
+// Reading or deleting refs panics during linear import.
 func (index *bunchRefCache) SetLinearImport(val bool) error {
 	if val == index.linearImport {
 		// already in this mode
