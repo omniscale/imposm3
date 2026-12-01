@@ -2,6 +2,7 @@ package cache
 
 import (
 	"container/list"
+	"runtime"
 	"sort"
 	"sync"
 
@@ -167,7 +168,8 @@ func (c *DeltaCoordsCache) SetReadOnly(val bool) error {
 	}
 	count := 1
 	if val {
-		count = min(16, c.capacity)
+		// Import writers run GOMAXPROCS workers that share this cache.
+		count = min(c.capacity, max(16, 2*runtime.GOMAXPROCS(0)))
 	}
 	c.initShards(count)
 	c.readOnly = val

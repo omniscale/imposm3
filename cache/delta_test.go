@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
@@ -72,11 +73,16 @@ func TestReadWriteDeltaCoordsLinearImport(t *testing.T) {
 }
 
 func TestReadOnlyDeltaCoords(t *testing.T) {
-	t.Run("below shard count", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 3, 3) })
-	t.Run("uneven capacity", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 19, 16) })
+	t.Run("below shard count", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 32, 3, 3) })
+	t.Run("minimum shard count", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 6, 19, 16) })
+	t.Run("two shards per worker", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 10, 31, 20) })
+	t.Run("32 workers", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 32, 64, 64) })
 }
 
-func checkReadOnlyDeltaCoords(t *testing.T, capacity, wantShards int) {
+func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
+	previous := runtime.GOMAXPROCS(procs)
+	defer runtime.GOMAXPROCS(previous)
+
 	cache, err := newDeltaCoordsCache(t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
