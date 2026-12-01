@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"math"
 	"math/rand"
 	"os"
 	"sort"
@@ -67,6 +68,41 @@ func TestReadWriteDeltaCoords(t *testing.T) {
 
 func TestReadWriteDeltaCoordsLinearImport(t *testing.T) {
 	checkReadWriteDeltaCoords(t, true)
+}
+
+func TestLinearImportCoordsAcrossSlices(t *testing.T) {
+	cache, err := newDeltaCoordsCache(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	cache.bunchSize = 4
+	cache.SetLinearImport(true)
+
+	nodes := make([]osm.Node, 40)
+	for i := range nodes {
+		nodes[i] = mknode(int64(i))
+		nodes[i].Long = float64(i)
+		nodes[i].Lat = -float64(i)
+	}
+	// Each slice has several complete bunches. Both contribute to IDs 16–19.
+	for _, part := range [][]osm.Node{nodes[18:], nodes[:18]} {
+		if err := cache.PutCoords(part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cache.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range nodes {
+		got, err := cache.GetCoord(want.ID)
+		if err != nil {
+			t.Fatalf("node %d: %v", want.ID, err)
+		}
+		if math.Abs(got.Long-want.Long) > 1e-7 || math.Abs(got.Lat-want.Lat) > 1e-7 {
+			t.Fatalf("node %d: got (%f, %f), want (%f, %f)", want.ID, got.Long, got.Lat, want.Long, want.Lat)
+		}
+	}
 }
 
 func checkReadWriteDeltaCoords(t *testing.T, withLinearImport bool) {

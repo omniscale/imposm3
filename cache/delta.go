@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/cache/binary"
 )
@@ -220,16 +221,19 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 	currentBunchID = c.getBunchID(nodes[0].ID)
 	start = 0
 	totalNodes := len(nodes)
+	var batch *levigo.WriteBatch
+	var packed []byte
 	for i, node := range nodes {
 		bunchID := c.getBunchID(node.ID)
 		if bunchID != currentBunchID {
 			if c.linearImport && int64(i) > c.bunchSize && int64(i) < int64(totalNodes)-c.bunchSize {
-				// no need to handle concurrent updates to the same
-				// bunch if we are not at the boundary of a c.bunchSize
-				err := c.putCoordsPacked(currentBunchID, nodes[start:i])
-				if err != nil {
-					return err
+				// Interior bunches belong to this slice. Boundary bunches may span workers.
+				if batch == nil {
+					batch = levigo.NewWriteBatch()
+					defer batch.Close()
 				}
+				packed = binary.MarshalDeltaNodes(nodes[start:i], packed)
+				batch.Put(idToKeyBuf(currentBunchID), packed)
 			} else {
 				bunch, err := c.getBunch(currentBunchID)
 				if err != nil {
@@ -266,6 +270,9 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 
 	bunch.needsWrite = true
 	bunch.Unlock()
+	if batch != nil {
+		return c.write(batch)
+	}
 	return nil
 }
 
