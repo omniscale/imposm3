@@ -178,7 +178,9 @@ func runImport(importOpts config.Import) (retErr error) {
 			defer func() { retErr = errors.Join(retErr, diffCache.Close()) }()
 			diffCache.StartLinearImport(fail)
 		}
-		osmCache.Coords.SetReadOnly(true)
+		if err := osmCache.Coords.SetReadOnly(true); err != nil {
+			return err
+		}
 
 		relations := osmCache.Relations.IterContext(ctx, fail)
 		relWriter := writer.NewRelationWriter(osmCache, diffCache,

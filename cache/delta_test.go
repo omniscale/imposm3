@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"sort"
+	"sync"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v2"
@@ -68,6 +69,80 @@ func TestReadWriteDeltaCoords(t *testing.T) {
 
 func TestReadWriteDeltaCoordsLinearImport(t *testing.T) {
 	checkReadWriteDeltaCoords(t, true)
+}
+
+func TestReadOnlyDeltaCoords(t *testing.T) {
+	t.Run("below shard count", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 3, 3) })
+	t.Run("uneven capacity", func(t *testing.T) { checkReadOnlyDeltaCoords(t, 19, 16) })
+}
+
+func checkReadOnlyDeltaCoords(t *testing.T, capacity, wantShards int) {
+	cache, err := newDeltaCoordsCache(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	cache.capacity = capacity
+	cache.initShards(1)
+	cache.bunchSize = 4
+	refs := make([]int64, 64)
+	for i := range refs {
+		refs[i] = int64(i) * cache.bunchSize
+		node := mknode(refs[i])
+		node.Long = float64(i)
+		if err := cache.PutCoords([]osm.Node{node}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cached := len(cache.shards[0].table); cached != capacity {
+		t.Fatalf("cached %d writable bunches before flush, want %d", cached, capacity)
+	}
+	if err := cache.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			way := osm.Way{Refs: refs}
+			if err := cache.FillWay(&way); err != nil {
+				t.Error(err)
+				return
+			}
+			for i, node := range way.Nodes {
+				if node.ID != refs[i] || math.Abs(node.Long-float64(i)) > 1e-7 {
+					t.Errorf("ref %d: unexpected node %v", refs[i], node)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if len(cache.shards) != wantShards {
+		t.Fatalf("got %d read-only shards, want %d", len(cache.shards), wantShards)
+	}
+	var cached int
+	for i := range cache.shards {
+		shard := &cache.shards[i]
+		if len(shard.table) != shard.capacity {
+			t.Errorf("shard %d contains %d bunches, want %d", i, len(shard.table), shard.capacity)
+		}
+		cached += len(shard.table)
+	}
+	if cached != cache.capacity {
+		t.Errorf("cached %d bunches, want %d", cached, cache.capacity)
+	}
+	if _, err := cache.GetCoord(1); err != ErrNotFound {
+		t.Fatalf("missing coordinate: got %v, want ErrNotFound", err)
+	}
+	if err := cache.SetReadOnly(false); err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.shards) != 1 {
+		t.Fatalf("got %d writable shards, want 1", len(cache.shards))
+	}
+	insertAndCheck(t, cache, 1, 50, 51)
+	insertAndCheck(t, cache, refs[0], 10, 11)
 }
 
 func TestLinearImportCoordsAcrossSlices(t *testing.T) {

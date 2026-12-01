@@ -74,13 +74,18 @@ func (b *coordsBunch) PutCoords(nodes []osm.Node) {
 	sort.Sort(byID(b.coords))
 }
 
+type coordsCacheShard struct {
+	mu       sync.Mutex
+	lruList  list.List
+	table    map[int64]*coordsBunch
+	capacity int
+}
+
 type DeltaCoordsCache struct {
 	cache
-	lruList      *list.List
-	table        map[int64]*coordsBunch
-	capacity     int64
+	shards       []coordsCacheShard
+	capacity     int
 	linearImport bool
-	mu           sync.Mutex
 	bunchSize    int64
 	readOnly     bool
 }
@@ -93,11 +98,22 @@ func newDeltaCoordsCache(path string, createIfMissing bool) (*DeltaCoordsCache, 
 		return nil, err
 	}
 	coordsCache.bunchSize = int64(globalCacheOptions.Coords.BunchSize)
-	coordsCache.lruList = list.New()
 	// mem req for cache approx. capacity*bunchSize*40
-	coordsCache.capacity = max(1, int64(globalCacheOptions.Coords.BunchCacheCapacity))
-	coordsCache.table = make(map[int64]*coordsBunch, coordsCache.capacity)
+	coordsCache.capacity = max(1, globalCacheOptions.Coords.BunchCacheCapacity)
+	coordsCache.initShards(1)
 	return &coordsCache, nil
+}
+
+func (c *DeltaCoordsCache) initShards(count int) {
+	c.shards = make([]coordsCacheShard, count)
+	for i := range c.shards {
+		shard := &c.shards[i]
+		shard.capacity = c.capacity / count
+		if i < c.capacity%count {
+			shard.capacity++
+		}
+		shard.table = make(map[int64]*coordsBunch, shard.capacity)
+	}
 }
 
 func (c *DeltaCoordsCache) SetLinearImport(v bool) {
@@ -105,31 +121,57 @@ func (c *DeltaCoordsCache) SetLinearImport(v bool) {
 }
 
 func (c *DeltaCoordsCache) Flush() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for bunchID, bunch := range c.table {
-		if bunch.needsWrite {
-			err := c.putCoordsPacked(bunchID, bunch.coords)
-			if err != nil {
-				return err
-			}
+	for i := range c.shards {
+		if err := c.shards[i].flush(c); err != nil {
+			return err
 		}
-	}
-
-	c.lruList.Init()
-	for k := range c.table {
-		delete(c.table, k)
 	}
 	return nil
 }
+
+func (s *coordsCacheShard) flush(c *DeltaCoordsCache) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, bunch := range s.table {
+		if err := c.writeDirtyBunch(bunch); err != nil {
+			return err
+		}
+	}
+	s.lruList.Init()
+	clear(s.table)
+	return nil
+}
+
+func (c *DeltaCoordsCache) writeDirtyBunch(bunch *coordsBunch) error {
+	bunch.Lock()
+	defer bunch.Unlock()
+	if bunch.needsWrite {
+		return c.putCoordsPacked(bunch.id, bunch.coords)
+	}
+	return nil
+}
+
 func (c *DeltaCoordsCache) Close() error {
 	err := c.Flush()
 	c.cache.Close()
 	return err
 }
 
-func (c *DeltaCoordsCache) SetReadOnly(val bool) {
+// SetReadOnly switches LRU layouts between import phases, while cache users are idle.
+func (c *DeltaCoordsCache) SetReadOnly(val bool) error {
+	if c.readOnly == val {
+		return nil
+	}
+	if err := c.Flush(); err != nil {
+		return err
+	}
+	count := 1
+	if val {
+		count = min(16, c.capacity)
+	}
+	c.initShards(count)
 	c.readOnly = val
+	return nil
 }
 
 func (c *DeltaCoordsCache) GetCoord(id int64) (*osm.Node, error) {
@@ -318,26 +360,27 @@ func (c *DeltaCoordsCache) getBunchID(nodeID int64) int64 {
 }
 
 func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
-	c.mu.Lock()
-	bunch, ok := c.table[bunchID]
+	shard := &c.shards[uint64(bunchID)%uint64(len(c.shards))]
+	shard.mu.Lock()
+	bunch, ok := shard.table[bunchID]
 	var nodes []osm.Node
 	needsGet := false
 	if !ok {
-		elem := c.lruList.PushFront(bunchID)
+		elem := shard.lruList.PushFront(bunchID)
 		nodes = make([]osm.Node, 0, c.bunchSize)
 		bunch = &coordsBunch{id: bunchID, coords: nodes, elem: elem}
 		needsGet = true
-		c.table[bunchID] = bunch
+		shard.table[bunchID] = bunch
 	} else {
-		c.lruList.MoveToFront(bunch.elem)
+		shard.lruList.MoveToFront(bunch.elem)
 	}
 	bunch.Lock()
-	err := c.CheckCapacity()
+	err := shard.checkCapacity(c)
 	if err != nil && needsGet {
-		delete(c.table, bunchID)
-		c.lruList.Remove(bunch.elem)
+		delete(shard.table, bunchID)
+		shard.lruList.Remove(bunch.elem)
 	}
-	c.mu.Unlock()
+	shard.mu.Unlock()
 	if err != nil {
 		bunch.Unlock()
 		return nil, err
@@ -357,20 +400,27 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 }
 
 func (c *DeltaCoordsCache) CheckCapacity() error {
-	for int64(len(c.table)) > c.capacity {
-		elem := c.lruList.Back()
-		bunchID := elem.Value.(int64)
-		bunch := c.table[bunchID]
-		bunch.Lock()
-		if bunch.needsWrite {
-			if err := c.putCoordsPacked(bunchID, bunch.coords); err != nil {
-				bunch.Unlock()
-				return err
-			}
+	for i := range c.shards {
+		shard := &c.shards[i]
+		shard.mu.Lock()
+		err := shard.checkCapacity(c)
+		shard.mu.Unlock()
+		if err != nil {
+			return err
 		}
-		c.lruList.Remove(elem)
-		bunch.Unlock()
-		delete(c.table, bunchID)
+	}
+	return nil
+}
+
+func (s *coordsCacheShard) checkCapacity(c *DeltaCoordsCache) error {
+	for len(s.table) > s.capacity {
+		elem := s.lruList.Back()
+		bunchID := elem.Value.(int64)
+		if err := c.writeDirtyBunch(s.table[bunchID]); err != nil {
+			return err
+		}
+		s.lruList.Remove(elem)
+		delete(s.table, bunchID)
 	}
 	return nil
 }
