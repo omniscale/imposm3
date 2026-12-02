@@ -1,6 +1,7 @@
 package postgis
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"runtime"
@@ -600,7 +601,14 @@ func New(conf database.Config, m *config.Mapping) (database.DB, error) {
 	}
 	db.prepareGeneralizations()
 
-	db.Db = stdlib.OpenDB(*db.connConfig, stdlib.OptionAfterConnect(registerPostGISTypes))
+	db.Db = stdlib.OpenDB(*db.connConfig, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
+		if err := registerPostGISTypes(ctx, conn); err != nil {
+			// database/sql takes ownership only after this callback succeeds.
+			_ = conn.Close(ctx)
+			return err
+		}
+		return nil
+	}))
 	if err := db.Db.Ping(); err != nil {
 		db.Db.Close()
 		return nil, errors.Wrap(err, "opening Postgres DB")
