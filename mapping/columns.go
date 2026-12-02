@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"database/sql/driver"
 	"math"
 	"regexp"
 	"strconv"
@@ -131,10 +132,17 @@ func Direction(val string, elem *osm.Element, geom *geom.Geometry, match Match) 
 	}
 }
 
+// missingGeometry makes the driver reject the row during encoding. Older PostGIS
+// versions can crash when they receive zero-length EWKB.
+type missingGeometry struct{}
+
+func (missingGeometry) Value() (driver.Value, error) {
+	return nil, errors.New("missing EWKB for geometry column")
+}
+
 func Geometry(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
-	if geom.EWKB == nil {
-		// pgx sends a nil slice as SQL NULL. Missing EWKB in a geometry column is an error.
-		return []byte{}
+	if geom == nil || len(geom.EWKB) == 0 {
+		return missingGeometry{}
 	}
 	return geom.EWKB
 }

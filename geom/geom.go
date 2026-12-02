@@ -144,8 +144,11 @@ func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 }
 
 func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
+	if geom == nil {
+		return Geometry{}, errors.New("missing geometry")
+	}
 	ewkb := g.AsEWKB(geom)
-	if ewkb == nil {
+	if len(ewkb) == 0 {
 		return Geometry{}, errors.New("could not create EWKB")
 	}
 	return Geometry{Geom: geom, EWKB: ewkb}, nil

@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"database/sql/driver"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,15 @@ import (
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/mapping/config"
 )
+
+func TestMissingGeometry(t *testing.T) {
+	for _, g := range []*geom.Geometry{{}, {EWKB: []byte{}}, nil} {
+		value := Geometry("", nil, g, Match{})
+		if _, err := driver.DefaultParameterConverter.ConvertValue(value); err == nil || err.Error() != "missing EWKB for geometry column" {
+			t.Errorf("geometry %v: expected missing EWKB error, got %v", g, err)
+		}
+	}
+}
 
 func TestBool(t *testing.T) {
 	match := Match{}

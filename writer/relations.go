@@ -192,6 +192,8 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, m
 	}
 	defer geos.Destroy(geom.Geom)
 	geom.RowContext = geos
+	rel := r.Element
+	rel.ID = rw.relID(r.ID)
 
 	if rw.limiter != nil {
 		start := time.Now()
@@ -204,29 +206,12 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, m
 		if duration := time.Since(start); duration > time.Minute {
 			log.Printf("[warn] Clipping relation %d to -limitto took %s", r.ID, duration)
 		}
-		if len(parts) == 0 {
-			return insertSkipped, nil
-		}
-		for _, g := range parts {
-			rel := osm.Relation(*r)
-			rel.ID = rw.relID(r.ID)
-			geom, err := geomp.AsGeomElement(geos, g)
-			if err != nil {
-				return insertFailed, err
-			}
-			geom.RowContext = geos
-			err = rw.inserter.InsertPolygon(rel.Element, geom, matches)
-			if err != nil {
-				return insertFailed, err
-			}
-		}
-	} else {
-		rel := osm.Relation(*r)
-		rel.ID = rw.relID(r.ID)
-		err := rw.inserter.InsertPolygon(rel.Element, geom, matches)
-		if err != nil {
-			return insertFailed, err
-		}
+		return insertClippedParts(geos, geom, parts, func(part geomp.Geometry) error {
+			return rw.inserter.InsertPolygon(rel, part, matches)
+		})
+	}
+	if err := rw.inserter.InsertPolygon(rel, geom, matches); err != nil {
+		return insertFailed, err
 	}
 
 	return insertSucceeded, nil

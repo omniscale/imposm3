@@ -167,7 +167,10 @@ func (ww *WayWriter) buildAndInsert(
 	}
 	geom.RowContext = g
 
-	status := insertSucceeded
+	insert := ww.inserter.InsertLineString
+	if isPolygon {
+		insert = ww.inserter.InsertPolygon
+	}
 	if ww.limiter != nil {
 		parts, err := ww.limiter.ClipWithContext(g, geom.Geom)
 		if err != nil {
@@ -175,36 +178,12 @@ func (ww *WayWriter) buildAndInsert(
 			return insertFailed, nil
 		}
 		defer destroyClippedParts(g, geosgeom, parts)
-		if len(parts) == 0 {
-			// outside of limitto
-			status = insertSkipped
-		}
-		for _, p := range parts {
-			geom, err := geomp.AsGeomElement(g, p)
-			if err != nil {
-				return insertFailed, err
-			}
-			geom.RowContext = g
-			if isPolygon {
-				if err := ww.inserter.InsertPolygon(way.Element, geom, matches); err != nil {
-					return insertFailed, err
-				}
-			} else {
-				if err := ww.inserter.InsertLineString(way.Element, geom, matches); err != nil {
-					return insertFailed, err
-				}
-			}
-		}
-	} else {
-		if isPolygon {
-			if err := ww.inserter.InsertPolygon(way.Element, geom, matches); err != nil {
-				return insertFailed, err
-			}
-		} else {
-			if err := ww.inserter.InsertLineString(way.Element, geom, matches); err != nil {
-				return insertFailed, err
-			}
-		}
+		return insertClippedParts(g, geom, parts, func(part geomp.Geometry) error {
+			return insert(way.Element, part, matches)
+		})
 	}
-	return status, nil
+	if err := insert(way.Element, geom, matches); err != nil {
+		return insertFailed, err
+	}
+	return insertSucceeded, nil
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/expire"
+	"github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
 	"github.com/omniscale/imposm3/log"
@@ -119,6 +120,32 @@ func destroyClippedParts(g *geos.Geos, input *geos.Geom, parts []*geos.Geom) {
 			g.Destroy(part)
 		}
 	}
+}
+
+func insertClippedParts(g *geos.Geos, input geom.Geometry, parts []*geos.Geom, insert func(geom.Geometry) error) (insertStatus, error) {
+	if len(parts) == 0 {
+		return insertSkipped, nil
+	}
+	geometries := []geom.Geometry{input}
+	if len(parts) != 1 || parts[0] != input.Geom {
+		// Encode every part before inserting any rows for this geometry.
+		geometries = make([]geom.Geometry, len(parts))
+		for i, part := range parts {
+			clipped, err := geom.AsGeomElement(g, part)
+			if err != nil {
+				logInvalidGeometry(err)
+				return insertFailed, nil
+			}
+			clipped.RowContext = g
+			geometries[i] = clipped
+		}
+	}
+	for _, geometry := range geometries {
+		if err := insert(geometry); err != nil {
+			return insertFailed, err
+		}
+	}
+	return insertSucceeded, nil
 }
 
 func logInvalidGeometry(err error) {

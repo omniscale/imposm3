@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -142,10 +143,11 @@ tables:
 			polygon := g.FromWkt("POLYGON EMPTY")
 			defer g.Destroy(polygon)
 			raw := g.AsEWKB(polygon)
+			value := mapping.Geometry("", nil, &geom.Geometry{EWKB: raw}, mapping.Match{})
 			var received []byte
 			var srid int
 			var empty bool
-			if err := stmt.QueryRow(raw).Scan(&received, &srid, &empty); err != nil {
+			if err := stmt.QueryRow(value).Scan(&received, &srid, &empty); err != nil {
 				t.Fatal(err)
 			}
 			if !empty || srid != 3857 || !bytes.Equal(received, raw) {
@@ -163,18 +165,20 @@ tables:
 			{"insert", db.Begin, `insert into "osm_all" (osm_id=42): `},
 			{"COPY", db.(database.BulkBeginner).BeginBulk, `COPY into "osm_all": `},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
+			insert := func(t *testing.T, geometry geom.Geometry) error {
+				t.Helper()
 				if err := tc.begin(); err != nil {
 					t.Fatal(err)
 				}
 				defer db.Abort()
-				err := db.InsertPoint(node.Element, invalidGeom, matches)
-				if tc.name == "COPY" {
-					if err != nil {
-						t.Fatal(err)
-					}
-					err = db.End() // flush the buffered row
+				err := db.InsertPoint(node.Element, geometry, matches)
+				if tc.name == "COPY" && err == nil {
+					return db.End() // flush the buffered row
 				}
+				return err
+			}
+			t.Run(tc.name+"/InvalidGeometry", func(t *testing.T) {
+				err := insert(t, invalidGeom)
 				var pgErr *pgconn.PgError
 				if !errors.As(err, &pgErr) {
 					t.Fatalf("expected a PostgreSQL geometry error, got %v", err)
@@ -184,19 +188,13 @@ tables:
 					t.Errorf("got %q, want %q", err, want)
 				}
 			})
+			t.Run(tc.name+"/MissingEWKB", func(t *testing.T) {
+				err := insert(t, geom.Geometry{})
+				if err == nil || !strings.Contains(err.Error(), "missing EWKB for geometry column") {
+					t.Fatalf("expected missing EWKB error, got %v", err)
+				}
+			})
 		}
-		t.Run("EmptyGeometry", func(t *testing.T) {
-			if err := db.(database.BulkBeginner).BeginBulk(); err != nil {
-				t.Fatal(err)
-			}
-			defer db.Abort()
-			if err := db.InsertPoint(node.Element, geom.Geometry{}, matches); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.End(); err == nil {
-				t.Fatal("expected COPY to reject missing EWKB")
-			}
-		})
 	})
 
 	t.Run("Cleanup", func(t *testing.T) {
