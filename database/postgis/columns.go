@@ -73,7 +73,7 @@ func init() {
 		"int32":              &simpleColumnType{"INT"},
 		"int64":              &simpleColumnType{"BIGINT"},
 		"float32":            &simpleColumnType{"REAL"},
-		"hstore_string":      &simpleColumnType{"HSTORE"},
+		"hstore":             &simpleColumnType{"HSTORE"},
 		"geometry":           &geometryType{"GEOMETRY"},
 		"validated_geometry": &validatedGeometryType{geometryType{"GEOMETRY"}},
 	}

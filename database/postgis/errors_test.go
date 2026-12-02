@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestSQLDiagnostics(t *testing.T) {
@@ -50,7 +50,8 @@ func TestQuoteSQLDiagnosticLimit(t *testing.T) {
 }
 
 func TestSQLStateSurvivesTruncation(t *testing.T) {
-	cause := &pq.Error{Code: "22003", Message: strings.Repeat("9", 2048) + " out of range"}
+	message := strings.Repeat("9", 2048) + " out of range"
+	cause := &pgconn.PgError{Code: "22003", Message: message}
 	got := (&SQLError{query: "INSERT", originalError: cause}).Error()
 	if !strings.Contains(got, "...") || !strings.HasSuffix(got, ` out of range" (SQLSTATE "22003") in query "INSERT"`) {
 		t.Errorf("unexpected diagnostic: %s", got)

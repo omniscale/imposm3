@@ -163,6 +163,11 @@ For more options see:
 
 Note: TLS/SSL support is disabled by default. You can re-enable encryption by setting the `PGSSLMODE` environment variable or the `sslmode` connection option to `require` or `verify-full`, eg: `-connect postgis://host/dbname?sslmode=require`.
 
+All PostgreSQL connections use pgx. When migrating a connection string from lib/pq,
+replace `sslinline` credentials with certificate file paths in `sslcert`, `sslkey`,
+and `sslrootcert`. Remove `binary_parameters` and `disable_prepared_binary_result`.
+pgx selects query wire formats and always uses binary COPY for initial imports.
+
 
 Documentation
 -------------

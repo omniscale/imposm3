@@ -66,8 +66,7 @@ func (ww *WayWriter) wayID(id int64) int64 {
 }
 
 func (ww *WayWriter) loop() {
-	geos := geos.NewGeos()
-	geos.SetHandleSrid(ww.srid)
+	geos := ww.newGeos()
 	defer geos.Finish()
 	for w := range ww.ways {
 		if ww.ctx.Err() != nil {
@@ -181,8 +180,11 @@ func (ww *WayWriter) buildAndInsert(
 			status = insertSkipped
 		}
 		for _, p := range parts {
-			geom.Geom = p
-			geom.Wkb = g.AsEwkbHex(p)
+			geom, err := geomp.AsGeomElement(g, p)
+			if err != nil {
+				return insertFailed, err
+			}
+			geom.RowContext = g
 			if isPolygon {
 				if err := ww.inserter.InsertPolygon(way.Element, geom, matches); err != nil {
 					return insertFailed, err

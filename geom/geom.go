@@ -16,7 +16,7 @@ type GeometryError struct {
 
 type Geometry struct {
 	Geom *geos.Geom
-	Wkb  []byte
+	EWKB []byte
 	// RowContext is the writer goroutine's GEOS handle, borrowed during row
 	// evaluation. Standalone callers may leave it nil.
 	RowContext *geos.Geos
@@ -144,15 +144,11 @@ func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 }
 
 func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
-	wkb := g.AsEwkbHex(geom)
-	if wkb == nil {
-		return Geometry{}, errors.New("could not create wkb")
+	ewkb := g.AsEWKB(geom)
+	if ewkb == nil {
+		return Geometry{}, errors.New("could not create EWKB")
 	}
-
-	return Geometry{
-		Wkb:  wkb,
-		Geom: geom,
-	}, nil
+	return Geometry{Geom: geom, EWKB: ewkb}, nil
 }
 
 func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {

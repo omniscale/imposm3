@@ -9,7 +9,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	pq "github.com/lib/pq"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/geom"
@@ -31,12 +33,11 @@ func (e *SQLError) Error() string {
 func (e *SQLError) Unwrap() error { return e.originalError }
 
 func (e *SQLError) databaseMessage() string {
-	message := quoteSQLDiagnostic(e.originalError.Error())
-	var pgErr *pq.Error
-	if errors.As(e.originalError, &pgErr) && pgErr.Code != "" {
-		message += " (SQLSTATE " + quoteSQLDiagnostic(pgErr.SQLState()) + ")"
+	var pgErr *pgconn.PgError
+	if errors.As(e.originalError, &pgErr) {
+		return quoteSQLDiagnostic(pgErr.Message) + " (SQLSTATE " + quoteSQLDiagnostic(pgErr.Code) + ")"
 	}
-	return message
+	return quoteSQLDiagnostic(e.originalError.Error())
 }
 
 type SQLInsertError struct {
@@ -407,7 +408,7 @@ func clusterTable(pg *PostGIS, tableName string, srid int, columns []ColumnSpec)
 type PostGIS struct {
 	onError                 func(error) // reports asynchronous COPY failures during bulk imports
 	Db                      *sql.DB
-	Params                  string
+	connConfig              *pgx.ConnConfig
 	Config                  database.Config
 	Tables                  map[string]*TableSpec
 	GeneralizedTables       map[string]*GeneralizedTableSpec
@@ -417,21 +418,6 @@ type PostGIS struct {
 
 	updateIDsMu sync.Mutex
 	updatedIDs  map[string][]int64
-}
-
-func (pg *PostGIS) Open() error {
-	var err error
-
-	pg.Db, err = sql.Open("postgres", pg.Params)
-	if err != nil {
-		return errors.Wrap(err, "opening Postgres DB")
-	}
-	// check that the connection actually works
-	err = pg.Db.Ping()
-	if err != nil {
-		return errors.Wrap(err, "ping Postgres DB")
-	}
-	return nil
 }
 
 func (pg *PostGIS) InsertPoint(elem osm.Element, geom geom.Geometry, matches []mapping.Match) error {
@@ -594,31 +580,11 @@ func New(conf database.Config, m *config.Mapping) (database.DB, error) {
 
 	db.Config = conf
 
-	connStr := db.Config.ConnectionParams
-
-	// we accept postgis as an alias, replace for pq.ParseURL
-	if strings.HasPrefix(connStr, "postgis:") {
-		connStr = strings.Replace(
-			connStr,
-			"postgis", "postgres", 1,
-		)
-	}
-
 	var err error
-	var params string
-	if strings.HasPrefix(connStr, "postgres://") {
-		// connStr is a URL
-		params, err = pq.ParseURL(connStr)
-		if err != nil {
-			return nil, errors.Wrap(err, "parsing database connection URL")
-		}
-	} else {
-		// connStr is already a params list (postgres: host=localhost ...)
-		params = strings.TrimSpace(strings.TrimPrefix(connStr, "postgres:"))
+	db.connConfig, db.Prefix, err = parseConnectionConfig(conf.ConnectionParams)
+	if err != nil {
+		return nil, err
 	}
-
-	params = disableDefaultSsl(params)
-	params, db.Prefix = stripPrefixFromConnectionParams(params)
 
 	for name, table := range m.Tables {
 		db.Tables[name], err = NewTableSpec(db, table)
@@ -634,10 +600,10 @@ func New(conf database.Config, m *config.Mapping) (database.DB, error) {
 	}
 	db.prepareGeneralizations()
 
-	db.Params = params
-	err = db.Open()
-	if err != nil {
-		return nil, errors.Wrap(err, "opening db")
+	db.Db = stdlib.OpenDB(*db.connConfig, stdlib.OptionAfterConnect(registerPostGISTypes))
+	if err := db.Db.Ping(); err != nil {
+		db.Db.Close()
+		return nil, errors.Wrap(err, "opening Postgres DB")
 	}
 	return db, nil
 }

@@ -71,8 +71,7 @@ func (rw *RelationWriter) relID(id int64) int64 {
 }
 
 func (rw *RelationWriter) loop() {
-	geos := geosp.NewGeos()
-	geos.SetHandleSrid(rw.srid)
+	geos := rw.newGeos()
 	defer geos.Finish()
 
 	for r := range rw.rel {
@@ -211,9 +210,12 @@ func handleMultiPolygon(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos, m
 		for _, g := range parts {
 			rel := osm.Relation(*r)
 			rel.ID = rw.relID(r.ID)
-			geom.Geom = g
-			geom.Wkb = geos.AsEwkbHex(g)
-			err := rw.inserter.InsertPolygon(rel.Element, geom, matches)
+			geom, err := geomp.AsGeomElement(geos, g)
+			if err != nil {
+				return insertFailed, err
+			}
+			geom.RowContext = geos
+			err = rw.inserter.InsertPolygon(rel.Element, geom, matches)
 			if err != nil {
 				return insertFailed, err
 			}

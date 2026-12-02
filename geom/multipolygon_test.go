@@ -57,8 +57,8 @@ func TestBuildRelationEWKB(t *testing.T) {
 				t.Fatal(err)
 			}
 			g.Destroy(got.Geom)
-			if !bytes.Equal(got.Wkb, want.Wkb) {
-				t.Errorf("SRID %d: got EWKB %s, want %s", srid, got.Wkb, want.Wkb)
+			if !bytes.Equal(got.EWKB, want.EWKB) {
+				t.Errorf("SRID %d: got EWKB %x, want %x", srid, got.EWKB, want.EWKB)
 			}
 		}
 	}
@@ -106,8 +106,8 @@ func TestMultiPolygonPartOrder(t *testing.T) {
 		}
 		g.Destroy(got.Geom)
 		if first == nil {
-			first = got.Wkb
-		} else if !bytes.Equal(first, got.Wkb) {
+			first = got.EWKB
+		} else if !bytes.Equal(first, got.EWKB) {
 			t.Fatal("rebuilding relation changed EWKB")
 		}
 		slices.Reverse(rel.Members)

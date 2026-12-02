@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"reflect"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v2"
@@ -310,50 +311,26 @@ func TestMakeSuffixReplace(t *testing.T) {
 	}
 }
 
-func TestHstoreString(t *testing.T) {
-	column := config.Column{
-		Name: "tags",
-		Type: "hstore_tags",
-	}
-	hstoreAll, err := MakeHStoreString("tags", ColumnType{}, column)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	column = config.Column{
-		Name: "tags",
-		Type: "hstore_tags",
-		Args: map[string]any{"include": []any{"key1", "key2"}},
-	}
-	hstoreInclude, err := MakeHStoreString("tags", ColumnType{}, column)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, test := range []struct {
-		column   MakeValue
-		tags     osm.Tags
-		expected any
+func TestHstore(t *testing.T) {
+	tags := osm.Tags{`"key"`: `a"b`, "Ümlåütê=>": "", "other": "value"}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want map[string]*string
 	}{
-		{hstoreAll, osm.Tags{}, ``},
-		{hstoreAll, osm.Tags{"key": "value"}, `"key"=>"value"`},
-		{hstoreAll, osm.Tags{`"key"`: `'"value"'`}, `"\"key\""=>"'\"value\"'"`},
-		{hstoreAll, osm.Tags{`\`: `\\\\`}, `"\\"=>"\\\\\\\\"`},
-		{hstoreAll, osm.Tags{"Ümlåütê=>": ""}, `"Ümlåütê=>"=>""`},
-		{hstoreInclude, osm.Tags{"key": "value"}, ``},
-		{hstoreInclude, osm.Tags{"key1": "value"}, `"key1"=>"value"`},
-		{hstoreInclude, osm.Tags{"key": "value", "key2": "value"}, `"key2"=>"value"`},
+		{"all", nil, map[string]*string{`"key"`: new(`a"b`), "Ümlåütê=>": new(""), "other": new("value")}},
+		{"include", map[string]any{"include": []any{`"key"`, "Ümlåütê=>"}}, map[string]*string{`"key"`: new(`a"b`), "Ümlåütê=>": new("")}},
+		{"empty", map[string]any{"include": []any{}}, map[string]*string{}},
 	} {
-		actual := test.column("", &osm.Element{Tags: test.tags}, nil, Match{})
-		if actual.(string) != test.expected {
-			t.Errorf("%#v != %#v for %#v", actual, test.expected, test.tags)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			build, err := MakeHStore("tags", ColumnType{}, config.Column{Type: "hstore_tags", Args: tc.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := build("", &osm.Element{Tags: tags}, nil, Match{})
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %#v, want %#v", got, tc.want)
+			}
+		})
 	}
-
-	actual := hstoreAll("", &osm.Element{Tags: osm.Tags{"key1": "value", "key2": "value"}}, nil, Match{})
-	// check mutliple tags, can be in any order
-	if actual.(string) != `"key1"=>"value", "key2"=>"value"` && actual.(string) != `"key2"=>"value", "key1"=>"value"` {
-		t.Error("unexpected value", actual)
-	}
-
 }

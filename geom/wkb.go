@@ -3,7 +3,6 @@ package geom
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 
 	osm "github.com/omniscale/go-osm/v2"
 )
@@ -14,7 +13,7 @@ const (
 	wkbPolygonType    = 3
 )
 
-func NodesAsEWKBHexLineString(nodes []osm.Node, srid int) ([]byte, error) {
+func NodesAsEWKBLineString(nodes []osm.Node, srid int) ([]byte, error) {
 	nodes = unduplicateNodes(nodes)
 	if len(nodes) < 2 {
 		return nil, ErrorOneNodeWay
@@ -34,13 +33,10 @@ func NodesAsEWKBHexLineString(nodes []osm.Node, srid int) ([]byte, error) {
 		binary.Write(buf, binary.LittleEndian, nd.Lat)
 	}
 
-	src := buf.Bytes()
-	dst := make([]byte, hex.EncodedLen(len(src)))
-	hex.Encode(dst, src)
-	return dst, nil
+	return buf.Bytes(), nil
 }
 
-func NodesAsEWKBHexPolygon(nodes []osm.Node, srid int) ([]byte, error) {
+func NodesAsEWKBPolygon(nodes []osm.Node, srid int) ([]byte, error) {
 	// TODO undup nodes and check if closed
 	buf := &bytes.Buffer{}
 	binary.Write(buf, binary.LittleEndian, uint8(1)) // little endian
@@ -58,8 +54,5 @@ func NodesAsEWKBHexPolygon(nodes []osm.Node, srid int) ([]byte, error) {
 		binary.Write(buf, binary.LittleEndian, nd.Lat)
 	}
 
-	src := buf.Bytes()
-	dst := make([]byte, hex.EncodedLen(len(src)))
-	hex.Encode(dst, src)
-	return dst, nil
+	return buf.Bytes(), nil
 }

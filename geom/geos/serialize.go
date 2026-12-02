@@ -55,7 +55,7 @@ func (g *Geos) AsWkb(geom *Geom) []byte {
 	return result
 }
 
-func (g *Geos) AsEwkbHex(geom *Geom) []byte {
+func (g *Geos) AsEWKB(geom *Geom) []byte {
 	defer runtime.KeepAlive(geom)
 	if g.wkbwriter == nil {
 		g.wkbwriter = C.GEOSWKBWriter_create_r(g.v)
@@ -72,7 +72,7 @@ func (g *Geos) AsEwkbHex(geom *Geom) []byte {
 	}
 
 	var size C.size_t
-	buf := C.GEOSWKBWriter_writeHEX_r(g.v, g.wkbwriter, geom.v, &size)
+	buf := C.GEOSWKBWriter_write_r(g.v, g.wkbwriter, geom.v, &size)
 	if buf == nil {
 		return nil
 	}
@@ -80,5 +80,4 @@ func (g *Geos) AsEwkbHex(geom *Geom) []byte {
 	C.GEOSFree_r(g.v, unsafe.Pointer(buf))
 
 	return result
-
 }

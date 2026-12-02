@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq/hstore"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/cache"
@@ -22,6 +22,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// Match Imposm's TCP default when opening test connections directly with pgx.
+	if os.Getenv("PGHOST") == "" {
+		os.Setenv("PGHOST", "localhost")
+	}
 	// Run commands that can call log.Fatal in a child process.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -257,7 +261,7 @@ func (ts *importTestSuite) query(t *testing.T, table string, id int64, keys []st
 	defer rows.Close()
 
 	r := record{}
-	h := hstore.Hstore{}
+	h := pgtype.Hstore{}
 
 	if !rows.Next() {
 		r.missing = true
@@ -266,12 +270,12 @@ func (ts *importTestSuite) query(t *testing.T, table string, id int64, keys []st
 	if err := rows.Scan(&r.id, &r.name, &r.osmType, &r.wkt, &h); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.Map) > 0 {
+	if len(h) > 0 {
 		r.tags = make(map[string]string)
 	}
-	for k, v := range h.Map {
-		if v.Valid {
-			r.tags[k] = v.String
+	for k, v := range h {
+		if v != nil {
+			r.tags[k] = *v
 		} else {
 			r.tags[k] = "NULL"
 		}
@@ -287,7 +291,7 @@ func (ts *importTestSuite) queryTags(t *testing.T, table string, id int64) recor
 	stmt := fmt.Sprintf(`SELECT osm_id, tags FROM "%s"."%s" WHERE osm_id=$1`, ts.dbschemaProduction(), table)
 	row := ts.db.QueryRow(stmt, id)
 	r := record{}
-	h := hstore.Hstore{}
+	h := pgtype.Hstore{}
 	if err := row.Scan(&r.id, &h); err != nil {
 		if err == sql.ErrNoRows {
 			r.missing = true
@@ -295,12 +299,12 @@ func (ts *importTestSuite) queryTags(t *testing.T, table string, id int64) recor
 			t.Fatal(err)
 		}
 	}
-	if len(h.Map) > 0 {
+	if len(h) > 0 {
 		r.tags = make(map[string]string)
 	}
-	for k, v := range h.Map {
-		if v.Valid {
-			r.tags[k] = v.String
+	for k, v := range h {
+		if v != nil {
+			r.tags[k] = *v
 		}
 	}
 	return r
@@ -330,16 +334,16 @@ func (ts *importTestSuite) queryRowsTags(t *testing.T, table string, id int64) [
 	rs := []record{}
 	for rows.Next() {
 		var r record
-		h := hstore.Hstore{}
+		h := pgtype.Hstore{}
 		if err := rows.Scan(&r.id, &r.wkt, &h); err != nil {
 			t.Fatal(err)
 		}
-		if len(h.Map) > 0 {
+		if len(h) > 0 {
 			r.tags = make(map[string]string)
 		}
-		for k, v := range h.Map {
-			if v.Valid {
-				r.tags[k] = v.String
+		for k, v := range h {
+			if v != nil {
+				r.tags[k] = *v
 			}
 		}
 		rs = append(rs, r)
@@ -375,14 +379,14 @@ func (ts *importTestSuite) queryDynamic(t *testing.T, table, where string) []map
 	}
 	results := []map[string]string{}
 	for rows.Next() {
-		h := hstore.Hstore{}
+		h := pgtype.Hstore{}
 		if err := rows.Scan(&h); err != nil {
 			t.Fatal(err)
 		}
 		r := make(map[string]string)
-		for k, v := range h.Map {
-			if v.Valid {
-				r[k] = v.String
+		for k, v := range h {
+			if v != nil {
+				r[k] = *v
 			}
 		}
 		results = append(results, r)

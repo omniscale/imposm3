@@ -33,7 +33,7 @@ func init() {
 		"member_index":         {"member_index", "int32", nil, nil, RelationMemberIndex, true, nil},
 		"geometry":             {"geometry", "geometry", Geometry, nil, nil, false, nil},
 		"validated_geometry":   {"validated_geometry", "validated_geometry", Geometry, nil, nil, false, nil},
-		"hstore_tags":          {"hstore_tags", "hstore_string", nil, MakeHStoreString, nil, false, nil},
+		"hstore_tags":          {"hstore_tags", "hstore", nil, MakeHStore, nil, false, nil},
 		"wayzorder":            {"wayzorder", "int32", nil, MakeWayZOrder, nil, false, nil},
 		"pseudoarea":           {"pseudoarea", "float32", nil, MakePseudoArea, nil, false, nil},
 		"area":                 {"area", "float32", Area, nil, nil, false, nil},
@@ -132,7 +132,11 @@ func Direction(val string, elem *osm.Element, geom *geom.Geometry, match Match) 
 }
 
 func Geometry(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
-	return string(geom.Wkb)
+	if geom.EWKB == nil {
+		// pgx sends a nil slice as SQL NULL. Missing EWKB in a geometry column is an error.
+		return []byte{}
+	}
+	return geom.EWKB
 }
 
 func MakePseudoArea(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {
@@ -175,31 +179,24 @@ func geometryArea(geom *geom.Geometry, webmerc bool) any {
 	return float32(area)
 }
 
-var hstoreReplacer = strings.NewReplacer("\\", "\\\\", "\"", "\\\"")
-
-func MakeHStoreString(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {
-	var includeAll bool
-	var err error
+func MakeHStore(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {
 	var include map[string]int
-	if _, ok := column.Args["include"]; !ok {
-		includeAll = true
-	} else {
+	if _, ok := column.Args["include"]; ok {
+		var err error
 		include, err = decodeEnumArg(column, "include")
 		if err != nil {
 			return nil, err
 		}
-
 	}
-	hstoreString := func(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
-		tags := make([]string, 0, len(elem.Tags))
+	return func(val string, elem *osm.Element, geom *geom.Geometry, match Match) any {
+		tags := make(map[string]*string, len(elem.Tags))
 		for k, v := range elem.Tags {
-			if includeAll || include[k] != 0 {
-				tags = append(tags, `"`+hstoreReplacer.Replace(k)+`"=>"`+hstoreReplacer.Replace(v)+`"`)
+			if include == nil || include[k] != 0 {
+				tags[k] = &v
 			}
 		}
-		return strings.Join(tags, ", ")
-	}
-	return hstoreString, nil
+		return tags
+	}, nil
 }
 
 func MakeWayZOrder(columnName string, columnType ColumnType, column config.Column) (MakeValue, error) {

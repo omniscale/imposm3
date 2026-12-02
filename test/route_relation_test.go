@@ -35,7 +35,7 @@ func TestRouteRelation(t *testing.T) {
 		}
 		ts.g = geos.NewGeos()
 
-		ts.db, err = sql.Open("postgres", "sslmode=disable")
+		ts.db, err = sql.Open("pgx", "sslmode=disable")
 		if err != nil {
 			t.Fatal(err)
 		}

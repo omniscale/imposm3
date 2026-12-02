@@ -2,14 +2,13 @@ package geos
 
 import (
 	"fmt"
-
 	"testing"
 )
 
 func TestFinishReleasesWriter(t *testing.T) {
 	g := NewGeos()
 	point := g.Point(1, 2)
-	if len(g.AsEwkbHex(point)) == 0 {
+	if len(g.AsEWKB(point)) == 0 {
 		t.Fatal("unable to serialize point")
 	}
 	g.Destroy(point)
@@ -170,7 +169,7 @@ func BenchmarkContextLifetime(b *testing.B) {
 						handle.SetHandleSrid(3857)
 					}
 					p := handle.Point(1, 2)
-					if serialize && len(handle.AsEwkbHex(p)) == 0 {
+					if serialize && len(handle.AsEWKB(p)) == 0 {
 						b.Fatal("missing EWKB")
 					}
 					handle.Destroy(p)

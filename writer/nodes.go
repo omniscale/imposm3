@@ -45,8 +45,7 @@ func NewNodeWriter(
 }
 
 func (nw *NodeWriter) loop() {
-	geos := geos.NewGeos()
-	geos.SetHandleSrid(nw.srid)
+	geos := nw.newGeos()
 	defer geos.Finish()
 
 	for n := range nw.nodes {

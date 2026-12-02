@@ -1,7 +1,8 @@
 package geom
 
 import (
-	"strings"
+	"bytes"
+	"fmt"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v2"
@@ -15,24 +16,24 @@ func TestWkbLineString(t *testing.T) {
 	nodes[2] = osm.Node{Lat: 1.99, Long: 1}
 	nodes[3] = osm.Node{Lat: 0, Long: 1.1}
 	nodes[4] = osm.Node{Lat: 0, Long: 0}
-	g := geos.NewGeos()
-	defer g.Finish()
-
-	geom, err := LineString(g, nodes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	geosWkb := string(g.AsEwkbHex(geom))
-	wkbb, err := NodesAsEWKBHexLineString(nodes, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wkb := strings.ToUpper(string(wkbb))
-
-	if geosWkb != wkb {
-		t.Error("linestring wkb differs")
-		t.Error(string(geosWkb))
-		t.Error(string(wkb))
+	for _, srid := range []int{0, 4326, 3857} {
+		t.Run(fmt.Sprint(srid), func(t *testing.T) {
+			g := geos.NewGeos()
+			g.SetHandleSrid(srid)
+			defer g.Finish()
+			line, err := LineString(g, nodes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Destroy(line)
+			want, err := NodesAsEWKBLineString(nodes, srid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.AsEWKB(line); !bytes.Equal(got, want) {
+				t.Errorf("linestring EWKB: got %x, want %x", got, want)
+			}
+		})
 	}
 }
 
@@ -50,17 +51,13 @@ func TestWkbPolygon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	geosWkb := string(g.AsEwkbHex(geom))
-	wkbb, err := NodesAsEWKBHexPolygon(nodes, 0)
+	want := g.AsEWKB(geom)
+	got, err := NodesAsEWKBPolygon(nodes, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wkb := strings.ToUpper(string(wkbb))
-
-	if geosWkb != wkb {
-		t.Error("polygon wkb differs")
-		t.Error(string(geosWkb))
-		t.Error(string(wkb))
+	if !bytes.Equal(got, want) {
+		t.Errorf("polygon EWKB: got %x, want %x", got, want)
 	}
 }
 
@@ -71,7 +68,7 @@ func BenchmarkAsWkb(b *testing.B) {
 	p := g.FromWkt("LINESTRING(0 0, 5 0, 10 0, 10 5, 10 10, 0 10, 0 0)")
 
 	for i := 0; i < b.N; i++ {
-		g.AsEwkbHex(p)
+		g.AsEWKB(p)
 	}
 }
 
@@ -83,6 +80,6 @@ func BenchmarkAsWkbSrid(b *testing.B) {
 	p := g.FromWkt("LINESTRING(0 0, 5 0, 10 0, 10 5, 10 10, 0 10, 0 0)")
 
 	for i := 0; i < b.N; i++ {
-		g.AsEwkbHex(p)
+		g.AsEWKB(p)
 	}
 }

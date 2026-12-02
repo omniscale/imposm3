@@ -93,7 +93,7 @@ func BenchmarkLineString(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		g.AsEwkbHex(geom)
+		g.AsEWKB(geom)
 	}
 }
 
@@ -105,7 +105,7 @@ func BenchmarkLineStringNoGeos(b *testing.B) {
 	}
 
 	for i := 0; i < b.N; i++ {
-		NodesAsEWKBHexLineString(nodes, 4326)
+		NodesAsEWKBLineString(nodes, 4326)
 	}
 }
 
@@ -126,7 +126,7 @@ func BenchmarkPolygon(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		g.AsEwkbHex(geom)
+		g.AsEWKB(geom)
 	}
 }
 
@@ -140,7 +140,7 @@ func BenchmarkPolygonNoGeos(b *testing.B) {
 	nodes[len(nodes)-1] = osm.Node{Lat: 0, Long: 0}
 
 	for i := 0; i < b.N; i++ {
-		NodesAsEWKBHexPolygon(nodes, 4326)
+		NodesAsEWKBPolygon(nodes, 4326)
 	}
 }
 

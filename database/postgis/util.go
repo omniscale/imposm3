@@ -5,62 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 	"sync"
 )
-
-// disableDefaultSsl adds sslmode=disable to params
-// when sslmode param and PGSSLMODE environment are both not set.
-//
-// Reason: PG will renegotiate encryption after 512MB by default, but
-// Go's TLS does not suport renegotiation. Disable SSL to work around that.
-// See: https://code.google.com/p/go/issues/detail?id=5742
-// and ssl_renegotiation_limit on:
-// http://www.postgresql.org/docs/9.1/static/runtime-config-connection.html
-
-func disableDefaultSsl(params string) string {
-	parts := strings.FieldsSeq(params)
-	for p := range parts {
-		if strings.HasPrefix(p, "sslmode=") {
-			return params
-		}
-	}
-
-	for _, v := range os.Environ() {
-		if strings.HasPrefix(v, "PGSSLMODE=") {
-			return params
-		}
-	}
-
-	return params + " sslmode=disable"
-}
-
-func stripPrefixFromConnectionParams(params string) (string, string) {
-	parts := strings.Fields(params)
-	var prefix string
-	for i, p := range parts {
-		if strings.HasPrefix(p, "prefix=") {
-			prefix = strings.Replace(p, "prefix=", "", 1)
-			parts = append(parts[:i], parts[i+1:]...)
-			params = strings.Join(parts, " ")
-			break
-		}
-	}
-	if prefix == "NONE" {
-		return params, ""
-	}
-
-	if prefix == "" {
-		// default
-		prefix = "osm_"
-	}
-	if prefix[len(prefix)-1] != '_' {
-		// always separated by _
-		prefix = prefix + "_"
-	}
-	return params, prefix
-}
 
 func tableExists(tx *sql.Tx, schema, table string) (bool, error) {
 	var exists bool

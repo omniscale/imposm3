@@ -1,15 +1,18 @@
 package test
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"os"
 	"strconv"
 	"testing"
 
-	"github.com/lib/pq"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	osm "github.com/omniscale/go-osm/v2"
 	"github.com/omniscale/imposm3/database"
+	"github.com/omniscale/imposm3/database/postgis"
 	"github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/mapping"
@@ -40,7 +43,7 @@ func TestAnyAny(t *testing.T) {
 		}
 		ts.g = geos.NewGeos()
 
-		ts.db, err = sql.Open("postgres", "sslmode=disable")
+		ts.db, err = sql.Open("pgx", "sslmode=disable")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +72,41 @@ func TestAnyAny(t *testing.T) {
 		})
 	})
 
-	t.Run("SQLInsertErrors", func(t *testing.T) {
+	t.Run("CopyInExistingTransaction", func(t *testing.T) {
+		ctx := t.Context()
+		conn, err := pgx.Connect(ctx, "sslmode=disable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx)
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err := tx.Exec(ctx, "CREATE TEMP TABLE copy_test (osm_id bigint)"); err != nil {
+			t.Fatal(err)
+		}
+		tt := postgis.NewBulkTableTx(&postgis.PostGIS{Db: ts.db}, &postgis.TableSpec{
+			Schema: "pg_temp", FullName: "copy_test", Columns: []postgis.ColumnSpec{{Name: "osm_id"}},
+		})
+		if err := tt.Begin(tx); err != nil {
+			t.Fatal(err)
+		}
+		defer tt.Rollback()
+		if err := tt.Insert([]any{int64(42)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.End(); err != nil {
+			t.Fatal(err)
+		}
+		var id int64
+		if err := tx.QueryRow(ctx, "SELECT osm_id FROM pg_temp.copy_test").Scan(&id); err != nil || id != 42 {
+			t.Fatalf("row in caller transaction: id=%d, err=%v", id, err)
+		}
+	})
+
+	t.Run("GeometryParameters", func(t *testing.T) {
 		m, err := mapping.New([]byte(`
 tables:
   all:
@@ -93,9 +130,31 @@ tables:
 			t.Fatal(err)
 		}
 		defer db.Close()
+		t.Run("EmptyPolygonRoundTrip", func(t *testing.T) {
+			stmt, err := db.(*postgis.PostGIS).Db.Prepare("SELECT ST_AsEWKB($1::geometry), ST_SRID($1::geometry), ST_IsEmpty($1::geometry)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stmt.Close()
+			g := geos.NewGeos()
+			defer g.Finish()
+			g.SetHandleSrid(3857)
+			polygon := g.FromWkt("POLYGON EMPTY")
+			defer g.Destroy(polygon)
+			raw := g.AsEWKB(polygon)
+			var received []byte
+			var srid int
+			var empty bool
+			if err := stmt.QueryRow(raw).Scan(&received, &srid, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if !empty || srid != 3857 || !bytes.Equal(received, raw) {
+				t.Errorf("empty=%t, SRID=%d, received %x, sent %x", empty, srid, received, raw)
+			}
+		})
 		node := osm.Node{Element: osm.Element{ID: 42, Tags: osm.Tags{"name": "row data"}}}
 		matches := m.PointMatcher.MatchNode(&node)
-		invalidGeom := geom.Geometry{Wkb: []byte("invalid geometry")}
+		invalidGeom := geom.Geometry{EWKB: []byte{0xff}}
 		for _, tc := range []struct {
 			name   string
 			begin  func() error
@@ -116,16 +175,28 @@ tables:
 					}
 					err = db.End() // flush the buffered row
 				}
-				var pgErr *pq.Error
+				var pgErr *pgconn.PgError
 				if !errors.As(err, &pgErr) {
 					t.Fatalf("expected a PostgreSQL geometry error, got %v", err)
 				}
-				want := tc.prefix + strconv.Quote(pgErr.Error()) + " (SQLSTATE " + strconv.Quote(pgErr.SQLState()) + ")"
+				want := tc.prefix + strconv.Quote(pgErr.Message) + " (SQLSTATE " + strconv.Quote(pgErr.SQLState()) + ")"
 				if err.Error() != want {
 					t.Errorf("got %q, want %q", err, want)
 				}
 			})
 		}
+		t.Run("EmptyGeometry", func(t *testing.T) {
+			if err := db.(database.BulkBeginner).BeginBulk(); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Abort()
+			if err := db.InsertPoint(node.Element, geom.Geometry{}, matches); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.End(); err == nil {
+				t.Fatal("expected COPY to reject missing EWKB")
+			}
+		})
 	})
 
 	t.Run("Cleanup", func(t *testing.T) {

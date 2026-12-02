@@ -51,12 +51,12 @@ func buildRelationFromRings(g *geos.Geos, rel *osm.Relation, rings []*ring) (Geo
 		return Geometry{}, err
 	}
 
-	wkb := g.AsEwkbHex(geom)
-	if wkb == nil {
+	result, err := AsGeomElement(g, geom)
+	if err != nil {
 		g.Destroy(geom)
 		return Geometry{}, errors.New("unable to create WKB for relation")
 	}
-	return Geometry{Geom: geom, Wkb: wkb}, nil
+	return result, nil
 }
 
 func destroyRings(g *geos.Geos, rings []*ring) {

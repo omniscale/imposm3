@@ -49,6 +49,12 @@ type OsmElemWriter struct {
 	fail       context.CancelCauseFunc
 }
 
+func (writer *OsmElemWriter) newGeos() *geos.Geos {
+	g := geos.NewGeos()
+	g.SetHandleSrid(writer.srid)
+	return g
+}
+
 func (writer *OsmElemWriter) SetLimiter(limiter *limit.Limiter) {
 	writer.limiter = limiter
 }
