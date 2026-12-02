@@ -1116,8 +1116,9 @@ func TestComplete(t *testing.T) {
 					"-mapping", ts.config.mappingFileName, "-connection", ts.config.connection,
 					"-dbschema-import", ts.dbschemaImport()).CombinedOutput()
 				if _, ok := err.(*exec.ExitError); !ok || ctx.Err() != nil ||
-					!strings.Contains(string(out), `COPY into "osm_places"`) || strings.Contains(string(out), "osm_id=") {
-					t.Fatalf("expected COPY failure naming the table: %v\n%s", err, out)
+					!strings.Contains(string(out), `COPY into "osm_places"`) || !strings.Contains(string(out), `SQLSTATE "22021"`) ||
+					strings.Contains(string(out), "osm_id=") {
+					t.Fatalf("expected COPY failure for osm_places with SQLSTATE 22021: %v\n%s", err, out)
 				}
 				var rows int
 				if err := ts.db.QueryRow("SELECT count(*) FROM " + ts.dbschemaImport() + ".osm_places").Scan(&rows); err != nil || rows != 0 {
@@ -1135,7 +1136,7 @@ func TestComplete(t *testing.T) {
 		}{
 			{"Parser", "", "", "checksum"},
 			{"MarkerWrite", createRoad, "", "diff-in-progress"},
-			{"Insert", createRoad, "osm_roads", "osm_roads"},
+			{"Insert", createRoad, "osm_roads", `SQLSTATE "23514"`},
 			{"Generalize", createRoad, "osm_roads_gen1", "updating generalized tables"},
 			{"Checkpoint", createRoad, "", "writing checkpoint"},
 		} {

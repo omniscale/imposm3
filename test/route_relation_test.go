@@ -76,6 +76,18 @@ func TestRouteRelation(t *testing.T) {
 		}
 	})
 
+	t.Run("RelationMemberEmptyGeometry", func(t *testing.T) {
+		var ewkt string
+		err := ts.db.QueryRow("SELECT ST_AsEWKT(geometry) FROM " + ts.dbschemaProduction() +
+			".osm_master_routes WHERE osm_id = -100911 AND member = 100901").Scan(&ewkt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ewkt != "SRID=3857;POLYGON EMPTY" {
+			t.Errorf("route master member geometry = %q, want SRID=3857;POLYGON EMPTY", ewkt)
+		}
+	})
+
 	t.Run("MemberUpdatedByNode1", func(t *testing.T) {
 		// check that member is updated after node was modified
 		rows := ts.queryDynamic(t, "osm_route_members", "osm_id = -110901 AND member = 110101")

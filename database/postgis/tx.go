@@ -89,10 +89,7 @@ func (tt *bulkTableTx) Commit() error {
 		return tt.copyError(err)
 	}
 	tt.tx = nil
-	if tt.conn != nil {
-		return tt.conn.Close(ctx)
-	}
-	return nil
+	return tt.conn.Close(ctx)
 }
 
 func (tt *bulkTableTx) Rollback() error {

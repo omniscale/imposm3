@@ -22,7 +22,7 @@ func newTxRouter(pg *PostGIS, bulkImport bool) (*TxRouter, error) {
 		for tableName, table := range pg.Tables {
 			tt := NewBulkTableTx(pg, table)
 			txr.Tables[tableName] = tt
-			err := tt.Begin(nil)
+			err := tt.Begin()
 			if err != nil {
 				_ = txr.Abort()
 				return nil, errors.Wrapf(err, "starting bulk insert into %s", quoteSQLDiagnostic(table.FullName))

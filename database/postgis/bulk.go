@@ -7,21 +7,19 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (tt *bulkTableTx) Begin(tx pgx.Tx) error {
+func (tt *bulkTableTx) Begin() error {
 	ctx := context.Background()
-	if tx == nil {
-		conn, err := pgx.ConnectConfig(ctx, tt.Pg.connConfig)
-		if err != nil {
-			return err
-		}
-		tt.conn = conn
-		tx, err = conn.Begin(ctx)
-		if err != nil {
-			return err
-		}
+	conn, err := pgx.ConnectConfig(ctx, tt.Pg.connConfig)
+	if err != nil {
+		return err
+	}
+	tt.conn = conn
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
 	}
 	tt.tx = tx
-	if err := registerPostGISTypes(ctx, tx.Conn()); err != nil {
+	if err := registerPostGISTypes(ctx, conn); err != nil {
 		return err
 	}
 	table := pgx.Identifier{tt.Spec.Schema, tt.Table}
