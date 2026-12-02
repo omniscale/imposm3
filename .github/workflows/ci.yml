@@ -7,6 +7,7 @@ jobs:
     runs-on: ubuntu-22.04
 
     env:
+      PGHOST: localhost
       PGPASSWORD: postgres
       PGUSER: postgres
 
@@ -47,7 +48,7 @@ jobs:
 
       - name: Prepare postgres
         run: >-
-          psql --host localhost --dbname postgres -c "create extension if not exists postgis; create extension if not exists hstore;"
+          psql --dbname postgres -c "create extension if not exists postgis; create extension if not exists hstore;"
 
       - name: Install deps
         run: >-

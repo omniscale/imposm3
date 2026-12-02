@@ -40,7 +40,7 @@ func TestExpireTiles(t *testing.T) {
 		}
 		ts.g = geos.NewGeos()
 
-		ts.db, err = sql.Open("pgx", "sslmode=disable")
+		ts.db, err = sql.Open("pgx", "")
 		if err != nil {
 			t.Fatal(err)
 		}

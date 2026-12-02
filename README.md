@@ -161,11 +161,12 @@ For more options see:
     imposm import -help
 
 
-Note: TLS/SSL support is disabled by default. You can re-enable encryption by setting the `PGSSLMODE` environment variable or the `sslmode` connection option to `require` or `verify-full`, eg: `-connect postgis://host/dbname?sslmode=require`.
+Imposm uses pgx's connection defaults. With no host configured, pgx looks for a local Unix socket on Unix. Set `PGHOST=localhost` to use TCP explicitly. Over TCP, the default `sslmode=prefer` tries TLS first and permits a plaintext fallback. Use `PGSSLMODE=verify-full` or `-connection 'postgis://host/dbname?sslmode=verify-full'` to require TLS and verify the server certificate and hostname.
 
 All PostgreSQL connections use pgx. When migrating a connection string from lib/pq,
 replace `sslinline` credentials with certificate file paths in `sslcert`, `sslkey`,
 and `sslrootcert`. Remove `binary_parameters` and `disable_prepared_binary_result`.
+Use `application_name` in place of `fallback_application_name`. In URLs, encode spaces as `%20`. A `+` is literal.
 pgx selects query wire formats and always uses binary COPY for initial imports.
 
 

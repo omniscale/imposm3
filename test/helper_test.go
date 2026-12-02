@@ -22,10 +22,6 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Match Imposm's TCP default when opening test connections directly with pgx.
-	if os.Getenv("PGHOST") == "" {
-		os.Setenv("PGHOST", "localhost")
-	}
 	// Run commands that can call log.Fatal in a child process.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {

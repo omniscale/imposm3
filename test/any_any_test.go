@@ -43,7 +43,7 @@ func TestAnyAny(t *testing.T) {
 		}
 		ts.g = geos.NewGeos()
 
-		ts.db, err = sql.Open("pgx", "sslmode=disable")
+		ts.db, err = sql.Open("pgx", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestAnyAny(t *testing.T) {
 
 	t.Run("CopyInExistingTransaction", func(t *testing.T) {
 		ctx := t.Context()
-		conn, err := pgx.Connect(ctx, "sslmode=disable")
+		conn, err := pgx.Connect(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}

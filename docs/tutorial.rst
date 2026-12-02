@@ -75,12 +75,27 @@ The second step is the writing of OpenStreetMap features into the database. It r
 
 After the import, it creates the generalized tables and indicies.
 
-You need to tell Imposm the connection parameters of your database. The ``-connection`` option takes a URL in the format ``postgis://username:password@host:port/databasename`` or a list of parameters like ``postgis: host=/tmp dbname=osm``.
+Database connection
+~~~~~~~~~~~~~~~~~~~
 
-In our example:
-::
+The ``import`` command opens a database for ``-write``, ``-optimize``, ``-deployproduction``, ``-revertdeploy``, and ``-removebackup``. A standalone ``-read`` only uses the local cache. The ``diff`` and ``run`` commands use the same connection settings to apply updates.
 
-  imposm import -mapping mapping.yml -write -connection postgis://osm:osm@localhost/osm
+Supply the connection as a URL (``postgis://username:password@host:port/databasename``) or as PostgreSQL keyword/value pairs after ``postgis:``. For example, these commands connect over TCP and a Unix socket, respectively.
+
+.. code-block:: sh
+
+  imposm import -mapping mapping.yml -write -connection postgis://osm@localhost/osm
+  imposm import -mapping mapping.yml -write -connection 'postgis: host=/var/run/postgresql dbname=osm user=osm'
+
+PostgreSQL environment variables work for regular imports and updates as well as system tests. Use ``-connection postgis://`` to select PostGIS when supplying all connection details through the environment.
+
+.. code-block:: sh
+
+  PGHOST=localhost PGDATABASE=osm PGUSER=osm imposm import -mapping mapping.yml -write -connection postgis://
+
+Explicit connection parameters override settings from a PostgreSQL service file, which in turn override the environment. Select a service with ``-connection 'postgis: service=maps'`` or ``PGSERVICE=maps``. Common variables are ``PGHOST``, ``PGPORT``, ``PGDATABASE``, and ``PGUSER`` for the destination, ``PGPASSWORD`` or ``PGPASSFILE`` for credentials, and ``PGSSLMODE`` for TLS. Other connection settings are interpreted by the `pgx driver <https://pkg.go.dev/github.com/jackc/pgx/v5/pgconn#ParseConfig>`_.
+
+With no host configured, pgx checks common Unix socket directories on Unix and falls back to ``localhost`` if none exists. Use ``PGHOST=localhost`` to select TCP explicitly. Over TCP, the default ``sslmode=prefer`` tries TLS first and permits a plaintext fallback. Use ``sslmode=require`` to require encryption or ``sslmode=verify-full`` to also verify the server certificate and hostname.
 
 You can combine reading and writing::
 
@@ -89,7 +104,7 @@ You can combine reading and writing::
 
 All tables are prefixed with ``osm_``, e.g. ``roads`` will create the table ``osm_roads``. You can change the prefix by appending ``?prefix=myprefix`` to the connection URL. Use ``NONE`` to disable prefixing::
 
-  imposm import -mapping mapping.yml -write -connection postgis://osm:osm@localhost/osm?prefix=NONE
+  imposm import -mapping mapping.yml -write -connection 'postgis://osm:osm@localhost/osm?prefix=NONE'
 
 
 Limit to
@@ -107,7 +122,7 @@ You can limit the imported geometries to polygon boundaries. You can load the li
 Config file
 ~~~~~~~~~~~
 
-You can create a simple JSON configuration file, instead of specifying the ``-connection`` or ``-mapping`` option with each run. You can use this configuration with the ``-config`` option.
+The ``-config`` option reads a JSON configuration file. Its ``connection`` field accepts the same string as ``-connection``. A nonempty command-line value replaces the entire connection string from the file. The separate ``mapping`` file describes the OSM data and destination tables.
 
 You can configure the following options:
 
