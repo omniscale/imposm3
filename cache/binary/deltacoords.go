@@ -7,7 +7,13 @@ import (
 	osm "github.com/omniscale/go-osm/v3"
 )
 
-func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
+// CoordEntry is a node ID and its coordinate in a decoded cache bunch.
+type CoordEntry struct {
+	ID int64
+	osm.Coord
+}
+
+func MarshalDeltaNodes(nodes []CoordEntry, buf []byte) []byte {
 	estimatedLength := len(nodes)*4*3 + binary.MaxVarintLen64
 
 	if cap(buf) < estimatedLength {
@@ -59,7 +65,7 @@ func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
 
 var errVarInt = errors.New("invalid or truncated varint data")
 
-func UnmarshalDeltaNodes(buf []byte, nodes []osm.Node) ([]osm.Node, error) {
+func UnmarshalDeltaNodes(buf []byte, nodes []CoordEntry) ([]CoordEntry, error) {
 	length, n := binary.Uvarint(buf)
 	if n <= 0 || length > uint64(len(buf)-n)/3 {
 		return nil, errVarInt
@@ -67,7 +73,7 @@ func UnmarshalDeltaNodes(buf []byte, nodes []osm.Node) ([]osm.Node, error) {
 	var offset = n
 
 	if uint64(cap(nodes)) < length {
-		nodes = make([]osm.Node, length)
+		nodes = make([]CoordEntry, length)
 	} else {
 		nodes = nodes[:length]
 	}

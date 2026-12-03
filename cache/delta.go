@@ -1,8 +1,10 @@
 package cache
 
 import (
+	"cmp"
 	"container/list"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 
@@ -11,29 +13,23 @@ import (
 	"github.com/omniscale/imposm3/cache/binary"
 )
 
-type byID []osm.Node
-
-func (s byID) Len() int           { return len(s) }
-func (s byID) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
-func (s byID) Less(i, j int) bool { return s[i].ID < s[j].ID }
-
 type coordsBunch struct {
 	sync.Mutex
 	id         int64
-	coords     []osm.Node
+	coords     []binary.CoordEntry
 	elem       *list.Element
 	needsWrite bool
 	loadErr    error
 }
 
-func (b *coordsBunch) lookupCoord(id int64) (osm.Node, error) {
+func (b *coordsBunch) lookupCoord(id int64) (osm.Coord, error) {
 	idx := sort.Search(len(b.coords), func(i int) bool {
 		return b.coords[i].ID >= id
 	})
 	if idx < len(b.coords) && b.coords[idx].ID == id {
-		return b.coords[idx], nil
+		return b.coords[idx].Coord, nil
 	}
-	return osm.Node{}, ErrNotFound
+	return osm.Coord{}, ErrNotFound
 }
 
 func (b *coordsBunch) DeleteCoord(id int64) {
@@ -48,30 +44,30 @@ func (b *coordsBunch) DeleteCoord(id int64) {
 // PutCoord puts a single coord into the coords bunch. This function
 // does support updating nodes.
 func (b *coordsBunch) PutCoord(node osm.Node) {
+	entry := binary.CoordEntry{ID: node.ID, Coord: node.Coord}
 	idx := sort.Search(len(b.coords), func(i int) bool {
 		return b.coords[i].ID >= node.ID
 	})
-	if idx < len(b.coords) {
-		if b.coords[idx].ID == node.ID {
-			// overwrite
-			b.coords[idx] = node
-		} else {
-			// insert
-			b.coords = append(b.coords, node)
-			copy(b.coords[idx+1:], b.coords[idx:])
-			b.coords[idx] = node
-		}
+	if idx < len(b.coords) && b.coords[idx].ID == node.ID {
+		b.coords[idx] = entry
 	} else {
-		// append
-		b.coords = append(b.coords, node)
+		b.coords = slices.Insert(b.coords, idx, entry)
 	}
+}
+
+func appendCoords(dst []binary.CoordEntry, nodes []osm.Node) []binary.CoordEntry {
+	dst = slices.Grow(dst, len(nodes))
+	for _, node := range nodes {
+		dst = append(dst, binary.CoordEntry{ID: node.ID, Coord: node.Coord})
+	}
+	return dst
 }
 
 // PutCoords puts multiple coords into the coords bunch. This bulk function
 // does not support duplicate or updated nodes.
 func (b *coordsBunch) PutCoords(nodes []osm.Node) {
-	b.coords = append(b.coords, nodes...)
-	sort.Sort(byID(b.coords))
+	b.coords = appendCoords(b.coords, nodes)
+	slices.SortFunc(b.coords, func(a, b binary.CoordEntry) int { return cmp.Compare(a.ID, b.ID) })
 }
 
 type coordsCacheShard struct {
@@ -98,7 +94,7 @@ func newDeltaCoordsCache(path string, createIfMissing bool) (*DeltaCoordsCache, 
 		return nil, err
 	}
 	coordsCache.bunchSize = int64(globalCacheOptions.Coords.BunchSize)
-	// mem req for cache approx. capacity*bunchSize*40
+	// Each decoded coordinate uses 24 bytes.
 	coordsCache.capacity = max(1, globalCacheOptions.Coords.BunchCacheCapacity)
 	coordsCache.initShards(1)
 	return &coordsCache, nil
@@ -181,16 +177,12 @@ func (c *DeltaCoordsCache) GetCoord(id int64) (*osm.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.readOnly {
-		bunch.Unlock()
-	} else {
-		defer bunch.Unlock()
-	}
-	node, err := bunch.lookupCoord(id)
+	coord, err := bunch.lookupCoord(id)
+	bunch.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	return &node, nil
+	return &osm.Node{Element: osm.Element{ID: id}, Coord: coord}, nil
 }
 
 func (c *DeltaCoordsCache) DeleteCoord(id int64) error {
@@ -230,12 +222,12 @@ func (c *DeltaCoordsCache) FillWay(way *osm.Way) error {
 		}
 		lastBunchID = bunchID
 
-		node, err := bunch.lookupCoord(id)
+		coord, err := bunch.lookupCoord(id)
 		if err != nil {
 			bunch.Unlock()
 			return err
 		}
-		way.Coords = append(way.Coords, node.Coord)
+		way.Coords = append(way.Coords, coord)
 	}
 	if bunch != nil {
 		bunch.Unlock()
@@ -270,6 +262,7 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 	totalNodes := len(nodes)
 	var batch *levigo.WriteBatch
 	var packed []byte
+	var entries []binary.CoordEntry
 	for i, node := range nodes {
 		bunchID := c.getBunchID(node.ID)
 		if bunchID != currentBunchID {
@@ -279,7 +272,8 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 					batch = levigo.NewWriteBatch()
 					defer batch.Close()
 				}
-				packed = binary.MarshalDeltaNodes(nodes[start:i], packed)
+				entries = appendCoords(entries[:0], nodes[start:i])
+				packed = binary.MarshalDeltaNodes(entries, packed)
 				batch.Put(idToKeyBuf(currentBunchID), packed)
 			} else {
 				bunch, err := c.getBunch(currentBunchID)
@@ -323,7 +317,7 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 	return nil
 }
 
-func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []osm.Node) error {
+func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []binary.CoordEntry) error {
 	keyBuf := idToKeyBuf(bunchID)
 
 	if len(nodes) == 0 {
@@ -341,17 +335,16 @@ func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []osm.Node) erro
 	return nil
 }
 
-func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64) ([]osm.Node, error) {
+func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64, nodes []binary.CoordEntry) ([]binary.CoordEntry, error) {
 	keyBuf := idToKeyBuf(bunchID)
 
 	data, err := c.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
-	var nodes []osm.Node
 	if !c.readOnly {
 		// Writable bunches can grow as coordinates are inserted.
-		nodes = make([]osm.Node, 0, c.bunchSize)
+		nodes = make([]binary.CoordEntry, 0, c.bunchSize)
 	}
 	if data == nil {
 		return nodes, nil
@@ -382,7 +375,7 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 		shard.lruList.MoveToFront(bunch.elem)
 	}
 	bunch.Lock()
-	err := shard.checkCapacity(c)
+	reuse, err := shard.checkCapacity(c)
 	if err != nil && needsGet {
 		delete(shard.table, bunchID)
 		shard.lruList.Remove(bunch.elem)
@@ -394,7 +387,7 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 	}
 
 	if needsGet {
-		bunch.coords, bunch.loadErr = c.getCoordsPacked(bunchID)
+		bunch.coords, bunch.loadErr = c.getCoordsPacked(bunchID, reuse)
 	}
 
 	if bunch.loadErr != nil {
@@ -408,7 +401,7 @@ func (c *DeltaCoordsCache) CheckCapacity() error {
 	for i := range c.shards {
 		shard := &c.shards[i]
 		shard.mu.Lock()
-		err := shard.checkCapacity(c)
+		_, err := shard.checkCapacity(c)
 		shard.mu.Unlock()
 		if err != nil {
 			return err
@@ -417,17 +410,24 @@ func (c *DeltaCoordsCache) CheckCapacity() error {
 	return nil
 }
 
-func (s *coordsCacheShard) checkCapacity(c *DeltaCoordsCache) error {
+func (s *coordsCacheShard) checkCapacity(c *DeltaCoordsCache) ([]binary.CoordEntry, error) {
+	var reuse []binary.CoordEntry
 	for len(s.table) > s.capacity {
 		elem := s.lruList.Back()
 		bunchID := elem.Value.(int64)
-		if err := c.writeDirtyBunch(s.table[bunchID]); err != nil {
-			return err
+		bunch := s.table[bunchID]
+		if err := c.writeDirtyBunch(bunch); err != nil {
+			return nil, err
+		}
+		// writeDirtyBunch waited for the last reader. The shard lock excludes new ones.
+		if c.readOnly && int64(cap(bunch.coords)) <= c.bunchSize {
+			reuse = bunch.coords[:0]
+			bunch.coords = nil
 		}
 		s.lruList.Remove(elem)
 		delete(s.table, bunchID)
 	}
-	return nil
+	return reuse, nil
 }
 
 func (c *DeltaCoordsCache) FirstRefIsCached(refs []int64) (bool, error) {

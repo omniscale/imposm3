@@ -124,6 +124,11 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 				return
 			}
 			for i, coord := range way.Coords {
+				node, err := cache.GetCoord(refs[i])
+				if err != nil || node.Coord != coord {
+					t.Errorf("GetCoord(%d) = %v, %v; FillWay returned %v", refs[i], node, err, coord)
+					return
+				}
 				if math.Abs(coord.X-float64(i)) > 1e-7 || math.Abs(coord.Y-10) > 1e-7 {
 					t.Errorf("ref %d: unexpected coordinate %v", refs[i], coord)
 					return
@@ -169,6 +174,60 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	}
 	insertAndCheck(t, cache, 1, 50, 51)
 	insertAndCheck(t, cache, refs[0], 10, 11)
+}
+
+func TestReadOnlyBunchBufferReuse(t *testing.T) {
+	c, err := newDeltaCoordsCache(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.capacity = 1
+	c.bunchSize = 4
+	c.initShards(1)
+	for _, id := range []int64{0, 1, 2, 3, 4, 8, 9, 10} {
+		node := mknode(id)
+		node.X = float64(id)
+		node.Y = float64(id) + 1
+		if err := c.PutCoords([]osm.Node{node}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.getBunch(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := &first.coords[0]
+	first.Unlock()
+	retained, err := c.GetCoord(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	way := osm.Way{Refs: []int64{2, 3}}
+	if err := c.FillWay(&way); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		id   int64
+		size int
+	}{{1, 1}, {3, 0}, {2, 3}} {
+		b, err := c.getBunch(tt.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := len(b.coords)
+		same := cap(b.coords) == 4 && &b.coords[:1][0] == start
+		b.Unlock()
+		if !same || size != tt.size {
+			t.Fatalf("bunch %d: reused = %t, size = %d, want reuse with size %d", tt.id, same, size, tt.size)
+		}
+	}
+	if math.Abs(retained.X-1) > 1e-7 || math.Abs(way.Coords[0].X-2) > 1e-7 {
+		t.Fatalf("retained result corrupted: %v %v", retained, way.Coords)
+	}
 }
 
 func TestLinearImportCoordsAcrossSlices(t *testing.T) {
@@ -229,8 +288,9 @@ func checkReadWriteDeltaCoords(t *testing.T, withLinearImport bool) {
 	// add nodes in batches of ten
 	for i := 0; i <= len(nodes)-10; i = i + 10 {
 		// sort each batch as required by PutCoords
-		sort.Sort(byID(nodes[i : i+10]))
-		cache.PutCoords(nodes[i : i+10])
+		batch := nodes[i : i+10]
+		sort.Slice(batch, func(i, j int) bool { return batch[i].ID < batch[j].ID })
+		cache.PutCoords(batch)
 	}
 
 	if withLinearImport {
