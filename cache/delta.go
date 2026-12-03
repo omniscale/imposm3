@@ -26,15 +26,14 @@ type coordsBunch struct {
 	loadErr    error
 }
 
-func (b *coordsBunch) GetCoord(id int64) (*osm.Node, error) {
+func (b *coordsBunch) lookupCoord(id int64) (osm.Node, error) {
 	idx := sort.Search(len(b.coords), func(i int) bool {
 		return b.coords[i].ID >= id
 	})
 	if idx < len(b.coords) && b.coords[idx].ID == id {
-		nd := b.coords[idx] // create copy prevent to race when node gets reprojected
-		return &nd, nil
+		return b.coords[idx], nil
 	}
-	return nil, ErrNotFound
+	return osm.Node{}, ErrNotFound
 }
 
 func (b *coordsBunch) DeleteCoord(id int64) {
@@ -187,7 +186,11 @@ func (c *DeltaCoordsCache) GetCoord(id int64) (*osm.Node, error) {
 	} else {
 		defer bunch.Unlock()
 	}
-	return bunch.GetCoord(id)
+	node, err := bunch.lookupCoord(id)
+	if err != nil {
+		return nil, err
+	}
+	return &node, nil
 }
 
 func (c *DeltaCoordsCache) DeleteCoord(id int64) error {
@@ -227,12 +230,11 @@ func (c *DeltaCoordsCache) FillWay(way *osm.Way) error {
 		}
 		lastBunchID = bunchID
 
-		nd, err := bunch.GetCoord(id)
+		way.Nodes[i], err = bunch.lookupCoord(id)
 		if err != nil {
 			bunch.Unlock()
 			return err
 		}
-		way.Nodes[i] = *nd
 	}
 	if bunch != nil {
 		bunch.Unlock()
@@ -338,16 +340,20 @@ func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []osm.Node) erro
 	return nil
 }
 
-func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64, nodes []osm.Node) ([]osm.Node, error) {
+func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64) ([]osm.Node, error) {
 	keyBuf := idToKeyBuf(bunchID)
 
 	data, err := c.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
+	var nodes []osm.Node
+	if !c.readOnly {
+		// Writable bunches can grow as coordinates are inserted.
+		nodes = make([]osm.Node, 0, c.bunchSize)
+	}
 	if data == nil {
-		// clear before returning
-		return nodes[:0], nil
+		return nodes, nil
 	}
 	nodes, err = binary.UnmarshalDeltaNodes(data, nodes)
 	if err != nil {
@@ -365,12 +371,10 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 	shard := &c.shards[uint64(bunchID)%uint64(len(c.shards))]
 	shard.mu.Lock()
 	bunch, ok := shard.table[bunchID]
-	var nodes []osm.Node
 	needsGet := false
 	if !ok {
 		elem := shard.lruList.PushFront(bunchID)
-		nodes = make([]osm.Node, 0, c.bunchSize)
-		bunch = &coordsBunch{id: bunchID, coords: nodes, elem: elem}
+		bunch = &coordsBunch{id: bunchID, elem: elem}
 		needsGet = true
 		shard.table[bunchID] = bunch
 	} else {
@@ -389,9 +393,7 @@ func (c *DeltaCoordsCache) getBunch(bunchID int64) (*coordsBunch, error) {
 	}
 
 	if needsGet {
-		nodes, err := c.getCoordsPacked(bunchID, nodes)
-		bunch.loadErr = err
-		bunch.coords = nodes
+		bunch.coords, bunch.loadErr = c.getCoordsPacked(bunchID)
 	}
 
 	if bunch.loadErr != nil {

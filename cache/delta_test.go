@@ -106,6 +106,11 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	if err := cache.SetReadOnly(true); err != nil {
 		t.Fatal(err)
 	}
+	node, err := cache.GetCoord(refs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.Long = -1 // A caller can reproject its copy before FillWay reads the same coordinate.
 
 	var wg sync.WaitGroup
 	for range 6 {
@@ -132,6 +137,11 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 		shard := &cache.shards[i]
 		if len(shard.table) != shard.capacity {
 			t.Errorf("shard %d contains %d bunches, want %d", i, len(shard.table), shard.capacity)
+		}
+		for _, bunch := range shard.table {
+			if cap(bunch.coords) != len(bunch.coords) {
+				t.Fatalf("read-only bunch has capacity %d for %d coordinates", cap(bunch.coords), len(bunch.coords))
+			}
 		}
 		cached += len(shard.table)
 	}
