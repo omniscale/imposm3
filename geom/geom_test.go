@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v2"
+	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
@@ -53,6 +54,35 @@ func TestPolygonNotClosed(t *testing.T) {
 	_, err := Polygon(g, nodes)
 	if err == nil {
 		t.Fatal("no error")
+	}
+}
+
+func TestPolygonFromGeoJSON(t *testing.T) {
+	g := geos.NewGeos()
+	defer g.Finish()
+	for _, tc := range []struct {
+		name  string
+		rings geojson.Polygon
+		want  string
+	}{
+		{"empty shell", geojson.Polygon{nil}, "POLYGON EMPTY"},
+		{"shell and hole", geojson.Polygon{
+			{{Long: 1, Lat: 2}, {Long: 9, Lat: 2}, {Long: 9, Lat: 8}, {Long: 1, Lat: 2}},
+			{{Long: 6, Lat: 3}, {Long: 8, Lat: 3}, {Long: 8, Lat: 4}, {Long: 6, Lat: 3}},
+		}, "POLYGON((1 2,9 2,9 8,1 2),(6 3,8 3,8 4,6 3))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PolygonFromGeoJSON(g, tc.rings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Destroy(got)
+			want := g.FromWkt(tc.want)
+			defer g.Destroy(want)
+			if !g.Equals(got, want) {
+				t.Errorf("got %s, want %s", g.AsWkt(got), tc.want)
+			}
+		})
 	}
 }
 

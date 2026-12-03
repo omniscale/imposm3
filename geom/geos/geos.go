@@ -159,20 +159,13 @@ func (g *Geos) ExteriorRing(geom *Geom) *Geom {
 }
 
 func (g *Geos) BoundsPolygon(bounds Bounds) *Geom {
-	coordSeq, err := g.CreateCoordSeq(5, 2)
-	if err != nil {
-		return nil
-	}
-	corners := [5][2]float64{
+	coordSeq, err := g.CoordSeqFromXY([][2]float64{
 		{bounds.MinX, bounds.MinY}, {bounds.MaxX, bounds.MinY},
 		{bounds.MaxX, bounds.MaxY}, {bounds.MinX, bounds.MaxY},
 		{bounds.MinX, bounds.MinY},
-	}
-	for i, xy := range corners {
-		if err := coordSeq.SetXY(g, uint32(i), xy[0], xy[1]); err != nil {
-			g.DestroyCoordSeq(coordSeq)
-			return nil
-		}
+	})
+	if err != nil {
+		return nil
 	}
 	geom, err := coordSeq.AsLinearRing(g)
 	if err != nil {
@@ -182,19 +175,11 @@ func (g *Geos) BoundsPolygon(bounds Bounds) *Geom {
 }
 
 func (g *Geos) Point(x, y float64) *Geom {
-	coordSeq, err := g.CreateCoordSeq(1, 2)
-	if err != nil {
+	geom := C.GEOSGeom_createPointFromXY_r(g.v, C.double(x), C.double(y))
+	if geom == nil {
 		return nil
 	}
-	if err := coordSeq.SetXY(g, 0, x, y); err != nil {
-		g.DestroyCoordSeq(coordSeq)
-		return nil
-	}
-	geom, err := coordSeq.AsPoint(g)
-	if err != nil {
-		return nil
-	}
-	return geom
+	return &Geom{v: geom}
 }
 
 func (g *Geos) Polygon(exterior *Geom, interiors []*Geom) *Geom {

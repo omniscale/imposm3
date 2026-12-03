@@ -6,17 +6,28 @@ package geos
 #include <stdlib.h>
 */
 import "C"
+import "math"
 
 type CoordSeq struct {
 	v *C.GEOSCoordSequence
 }
 
-func (g *Geos) CreateCoordSeq(size, dim uint32) (*CoordSeq, error) {
-	result := C.GEOSCoordSeq_create_r(g.v, C.uint(size), C.uint(dim))
-	if result == nil {
+// CoordSeqFromXY copies XY pairs into a two-dimensional GEOS coordinate sequence.
+func (g *Geos) CoordSeqFromXY(xy [][2]float64) (*CoordSeq, error) {
+	if uint64(len(xy)) > math.MaxUint32 {
+		return nil, CreateError("too many coordinates for CoordSeq")
+	}
+	var seq *C.GEOSCoordSequence
+	if len(xy) == 0 {
+		// GEOS 3.10 and 3.11 infer three dimensions from an empty buffer.
+		seq = C.GEOSCoordSeq_create_r(g.v, 0, 2)
+	} else {
+		seq = C.GEOSCoordSeq_copyFromBuffer_r(g.v, (*C.double)(&xy[0][0]), C.uint(len(xy)), 0, 0)
+	}
+	if seq == nil {
 		return nil, CreateError("could not create CoordSeq")
 	}
-	return &CoordSeq{result}, nil
+	return &CoordSeq{seq}, nil
 }
 
 func (g *CoordSeq) SetXY(handle *Geos, i uint32, x, y float64) error {

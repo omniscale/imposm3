@@ -83,26 +83,26 @@ func unduplicateNodes(nodes []osm.Node) []osm.Node {
 	return result
 }
 
+func nodesXY(nodes []osm.Node) [][2]float64 {
+	xy := make([][2]float64, len(nodes))
+	for i, nd := range nodes {
+		xy[i] = [2]float64{nd.Long, nd.Lat}
+	}
+	return xy
+}
+
 func LineString(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 	nodes = unduplicateNodes(nodes)
 	if len(nodes) < 2 {
 		return nil, ErrorOneNodeWay
 	}
 
-	coordSeq, err := g.CreateCoordSeq(uint32(len(nodes)), 2)
+	coordSeq, err := g.CoordSeqFromXY(nodesXY(nodes))
 	if err != nil {
 		return nil, err
 	}
-	// coordSeq inherited by LineString
-	for i, nd := range nodes {
-		if err := coordSeq.SetXY(g, uint32(i), nd.Long, nd.Lat); err != nil {
-			g.DestroyCoordSeq(coordSeq)
-			return nil, err
-		}
-	}
 	geom, err := coordSeq.AsLineString(g)
 	if err != nil {
-		// coordSeq gets Destroy by GEOS
 		return nil, err
 	}
 	g.DestroyLater(geom)
@@ -115,25 +115,14 @@ func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 		return nil, ErrorNoRing
 	}
 
-	coordSeq, err := g.CreateCoordSeq(uint32(len(nodes)), 2)
+	coordSeq, err := g.CoordSeqFromXY(nodesXY(nodes))
 	if err != nil {
 		return nil, err
-	}
-
-	// coordSeq inherited by LinearRing, no destroy
-	for i, nd := range nodes {
-		err := coordSeq.SetXY(g, uint32(i), nd.Long, nd.Lat)
-		if err != nil {
-			g.DestroyCoordSeq(coordSeq)
-			return nil, err
-		}
 	}
 	ring, err := coordSeq.AsLinearRing(g)
 	if err != nil {
-		// coordSeq gets Destroy by GEOS
 		return nil, err
 	}
-	// ring inherited by Polygon, no destroy
 
 	geom := g.Polygon(ring, nil)
 	if geom == nil {
@@ -155,26 +144,15 @@ func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
 }
 
 func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
-	coordSeq, err := g.CreateCoordSeq(uint32(len(ls)), 2)
-	if err != nil {
-		return nil, err
-	}
-
-	// coordSeq inherited by LinearRing, no destroy
+	xy := make([][2]float64, len(ls))
 	for i, p := range ls {
-		err := coordSeq.SetXY(g, uint32(i), p.Long, p.Lat)
-		if err != nil {
-			g.DestroyCoordSeq(coordSeq)
-			return nil, err
-		}
+		xy[i] = [2]float64{p.Long, p.Lat}
 	}
-	ring, err := coordSeq.AsLinearRing(g)
+	coordSeq, err := g.CoordSeqFromXY(xy)
 	if err != nil {
-		// coordSeq gets Destroy by GEOS
 		return nil, err
 	}
-
-	return ring, nil
+	return coordSeq.AsLinearRing(g)
 }
 
 // PolygonFromGeoJSON constructs an owned GEOS polygon.

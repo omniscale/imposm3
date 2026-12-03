@@ -45,12 +45,19 @@ func BenchmarkWKB(b *testing.B) {
 	g := NewGeos()
 	defer g.Finish()
 
-	for i := 0; i < b.N; i++ {
-		cs, _ := g.CreateCoordSeq(10, 2)
-		for i := range 10 {
-			cs.SetXY(g, uint32(i), float64(i*10), 0)
+	xy := make([][2]float64, 10)
+	for i := range xy {
+		xy[i][0] = float64(i * 10)
+	}
+	for b.Loop() {
+		cs, err := g.CoordSeqFromXY(xy)
+		if err != nil {
+			b.Fatal(err)
 		}
-		geom, _ := cs.AsLineString(g)
+		geom, err := cs.AsLineString(g)
+		if err != nil {
+			b.Fatal(err)
+		}
 		if g.IsValid(geom) == false {
 			b.Fail()
 		}

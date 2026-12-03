@@ -90,9 +90,7 @@ Building from source requires [Go](https://go.dev/) 1.26.11 or newer.
 
 #### C/C++ libraries
 
-Other dependencies are [libleveldb][] and [libgeos][].
-Imposm was tested with recent versions of these libraries, but you might succeed with older versions.
-GEOS >=3.2 is recommended, since it became much more robust when handling invalid geometries.
+Building from source requires [libleveldb][] and [libgeos][] 3.10 or newer.
 
 
 [libleveldb]: https://github.com/google/leveldb/
