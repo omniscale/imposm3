@@ -1,17 +1,18 @@
 package geom
 
 import (
+	"slices"
 	"sort"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func TestRingMerge(t *testing.T) {
 	w1 := osm.Way{}
 	w1.ID = 1
 	w1.Refs = []int64{1, 2, 3}
-	w1.Nodes = []osm.Node{
+	w1.Coords = []osm.Coord{
 		{},
 		{},
 		{},
@@ -21,7 +22,7 @@ func TestRingMerge(t *testing.T) {
 	w2 := osm.Way{}
 	w2.ID = 2
 	w2.Refs = []int64{3, 4, 1}
-	w2.Nodes = []osm.Node{
+	w2.Coords = []osm.Coord{
 		{},
 		{},
 		{},
@@ -47,7 +48,7 @@ func TestRingMergeMissingRefs(t *testing.T) {
 	w1 := osm.Way{}
 	w1.ID = 1
 	w1.Refs = []int64{1, 2, 3}
-	w1.Nodes = []osm.Node{
+	w1.Coords = []osm.Coord{
 		{},
 		{},
 		{},
@@ -57,7 +58,7 @@ func TestRingMergeMissingRefs(t *testing.T) {
 	w2 := osm.Way{}
 	w2.ID = 2
 	w2.Refs = []int64{}
-	w2.Nodes = []osm.Node{}
+	w2.Coords = []osm.Coord{}
 	r2 := newRing(&w2)
 	rings := []*ring{r1, r2}
 
@@ -71,38 +72,17 @@ func TestRingMergeMissingRefs(t *testing.T) {
 }
 
 func TestRingMergeReverseEndpoints(t *testing.T) {
-	w1 := osm.Way{}
-	w1.ID = 1
-	w1.Refs = []int64{1, 2, 3, 4}
-	w1.Nodes = []osm.Node{
-		{},
-		{},
-		{},
-		{},
+	coord := func(id int64) osm.Coord { return osm.Coord{X: float64(id), Y: -float64(id)} }
+	refs := [][]int64{{1, 2, 3, 4}, {6, 5, 4}, {1, 7, 6}}
+	ways := make([]osm.Way, len(refs))
+	var rings []*ring
+	for i, ids := range refs {
+		ways[i].Refs = slices.Clone(ids)
+		for _, id := range ids {
+			ways[i].Coords = append(ways[i].Coords, coord(id))
+		}
+		rings = append(rings, newRing(&ways[i]))
 	}
-	r1 := newRing(&w1)
-
-	w2 := osm.Way{}
-	w2.ID = 2
-	w2.Refs = []int64{6, 5, 4}
-	w2.Nodes = []osm.Node{
-		{},
-		{},
-		{},
-	}
-	r2 := newRing(&w2)
-
-	w3 := osm.Way{}
-	w3.ID = 3
-	w3.Refs = []int64{1, 7, 6}
-	w3.Nodes = []osm.Node{
-		{},
-		{},
-		{},
-	}
-	r3 := newRing(&w3)
-
-	rings := []*ring{r1, r2, r3}
 
 	result := mergeRings(rings)
 	if len(result) != 1 {
@@ -110,9 +90,19 @@ func TestRingMergeReverseEndpoints(t *testing.T) {
 	}
 	r := result[0]
 	expected := []int64{6, 5, 4, 3, 2, 1, 7, 6}
-	for i, ref := range r.refs {
-		if ref != expected[i] {
-			t.Fatalf("%v != %v", r.refs, expected)
+	if !slices.Equal(r.refs, expected) || len(r.coords) != len(expected) {
+		t.Fatalf("unexpected ring: %v, %v", r.refs, r.coords)
+	}
+	for i, ref := range expected {
+		if r.coords[i] != coord(ref) {
+			t.Fatalf("ring coordinate %d: got %v, want %v", i, r.coords[i], coord(ref))
+		}
+	}
+	for i, ids := range refs {
+		for j, id := range ids {
+			if ways[i].Refs[j] != id || ways[i].Coords[j] != coord(id) {
+				t.Fatalf("merge modified member way %d", i)
+			}
 		}
 	}
 }
@@ -154,25 +144,25 @@ func TestRingMergePermutations(t *testing.T) {
 			w1 := osm.Way{}
 			w1.ID = 1
 			w1.Refs = ways[indices[0]]
-			w1.Nodes = []osm.Node{{}, {}, {}, {}}
+			w1.Coords = []osm.Coord{{}, {}, {}, {}}
 			w2 := osm.Way{}
 			w2.ID = 2
 			w2.Refs = ways[indices[1]]
-			w2.Nodes = []osm.Node{{}, {}, {}, {}}
+			w2.Coords = []osm.Coord{{}, {}, {}, {}}
 			w3 := osm.Way{}
 			w3.ID = 3
 			w3.Refs = ways[indices[2]]
-			w3.Nodes = []osm.Node{{}, {}, {}, {}}
+			w3.Coords = []osm.Coord{{}, {}, {}, {}}
 			w4 := osm.Way{}
 			w4.ID = 4
 			w4.Refs = ways[indices[3]]
-			w4.Nodes = []osm.Node{{}, {}, {}, {}}
+			w4.Coords = []osm.Coord{{}, {}, {}, {}}
 
 			rings := []*ring{
-				{ways: []*osm.Way{&w1}, refs: w1.Refs, nodes: w1.Nodes},
-				{ways: []*osm.Way{&w2}, refs: w2.Refs, nodes: w2.Nodes},
-				{ways: []*osm.Way{&w3}, refs: w3.Refs, nodes: w3.Nodes},
-				{ways: []*osm.Way{&w4}, refs: w4.Refs, nodes: w4.Nodes},
+				{ways: []*osm.Way{&w1}, refs: w1.Refs, coords: w1.Coords},
+				{ways: []*osm.Way{&w2}, refs: w2.Refs, coords: w2.Coords},
+				{ways: []*osm.Way{&w3}, refs: w3.Refs, coords: w3.Coords},
+				{ways: []*osm.Way{&w4}, refs: w4.Refs, coords: w4.Coords},
 			}
 			result := mergeRings(rings)
 			if len(result) != 1 {

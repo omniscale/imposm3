@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
@@ -93,7 +93,7 @@ func buildRings(g *geos.Geos, rel *osm.Relation, maxRingGap float64) ([]*ring, e
 	// create geometries for closed rings, collect incomplete rings
 	for _, r := range rings {
 		if r.isClosed() {
-			r.geom, err = Polygon(g, r.nodes)
+			r.geom, err = Polygon(g, r.coords)
 			if err != nil {
 				return nil, err
 			}
@@ -110,7 +110,7 @@ func buildRings(g *geos.Geos, rel *osm.Relation, maxRingGap float64) ([]*ring, e
 		if !ring.isClosed() && !ring.tryClose(maxRingGap) {
 			continue
 		}
-		ring.geom, err = Polygon(g, ring.nodes)
+		ring.geom, err = Polygon(g, ring.coords)
 		if err != nil {
 			return nil, err
 		}

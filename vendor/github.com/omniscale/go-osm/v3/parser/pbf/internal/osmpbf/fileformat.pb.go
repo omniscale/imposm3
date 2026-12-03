@@ -460,7 +460,7 @@ const file_parser_pbf_internal_osmpbf_fileformat_proto_rawDesc = "" +
 	"BlobHeader\x12\x12\n" +
 	"\x04type\x18\x01 \x02(\tR\x04type\x12\x1c\n" +
 	"\tindexdata\x18\x02 \x01(\fR\tindexdata\x12\x1a\n" +
-	"\bdatasize\x18\x03 \x02(\x05R\bdatasizeB;Z9github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf"
+	"\bdatasize\x18\x03 \x02(\x05R\bdatasizeB;Z9github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf"
 
 var file_parser_pbf_internal_osmpbf_fileformat_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_parser_pbf_internal_osmpbf_fileformat_proto_goTypes = []any{

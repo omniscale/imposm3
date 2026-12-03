@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func mknode(id int64) osm.Node {
@@ -17,8 +17,7 @@ func mknode(id int64) osm.Node {
 		Element: osm.Element{
 			ID: id,
 		},
-		Long: 8,
-		Lat:  10,
+		Coord: osm.Coord{X: 8, Y: 10},
 	}
 }
 
@@ -95,7 +94,7 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	for i := range refs {
 		refs[i] = int64(i) * cache.bunchSize
 		node := mknode(refs[i])
-		node.Long = float64(i)
+		node.X = float64(i)
 		if err := cache.PutCoords([]osm.Node{node}); err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +109,7 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node.Long = -1 // A caller can reproject its copy before FillWay reads the same coordinate.
+	node.X = -1 // A caller can reproject its copy before FillWay reads the same coordinate.
 
 	var wg sync.WaitGroup
 	for range 6 {
@@ -120,9 +119,13 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 				t.Error(err)
 				return
 			}
-			for i, node := range way.Nodes {
-				if node.ID != refs[i] || math.Abs(node.Long-float64(i)) > 1e-7 {
-					t.Errorf("ref %d: unexpected node %v", refs[i], node)
+			if len(way.Coords) != len(refs) {
+				t.Errorf("got %d coordinates, want %d", len(way.Coords), len(refs))
+				return
+			}
+			for i, coord := range way.Coords {
+				if math.Abs(coord.X-float64(i)) > 1e-7 || math.Abs(coord.Y-10) > 1e-7 {
+					t.Errorf("ref %d: unexpected coordinate %v", refs[i], coord)
 					return
 				}
 			}
@@ -151,6 +154,13 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	if _, err := cache.GetCoord(1); err != ErrNotFound {
 		t.Fatalf("missing coordinate: got %v, want ErrNotFound", err)
 	}
+	way := osm.Way{Refs: []int64{refs[0], 1, refs[1]}}
+	if err := cache.FillWay(&way); err != ErrNotFound {
+		t.Fatalf("partial way: got %v, want ErrNotFound", err)
+	}
+	if len(way.Coords) != 1 || math.Abs(way.Coords[0].X) > 1e-7 || math.Abs(way.Coords[0].Y-10) > 1e-7 {
+		t.Fatalf("unexpected resolved prefix: %v", way.Coords)
+	}
 	if err := cache.SetReadOnly(false); err != nil {
 		t.Fatal(err)
 	}
@@ -173,8 +183,8 @@ func TestLinearImportCoordsAcrossSlices(t *testing.T) {
 	nodes := make([]osm.Node, 40)
 	for i := range nodes {
 		nodes[i] = mknode(int64(i))
-		nodes[i].Long = float64(i)
-		nodes[i].Lat = -float64(i)
+		nodes[i].X = float64(i)
+		nodes[i].Y = -float64(i)
 	}
 	// Each slice has several complete bunches. Both contribute to IDs 16–19.
 	for _, part := range [][]osm.Node{nodes[18:], nodes[:18]} {
@@ -190,8 +200,8 @@ func TestLinearImportCoordsAcrossSlices(t *testing.T) {
 		if err != nil {
 			t.Fatalf("node %d: %v", want.ID, err)
 		}
-		if math.Abs(got.Long-want.Long) > 1e-7 || math.Abs(got.Lat-want.Lat) > 1e-7 {
-			t.Fatalf("node %d: got (%f, %f), want (%f, %f)", want.ID, got.Long, got.Lat, want.Long, want.Lat)
+		if math.Abs(got.X-want.X) > 1e-7 || math.Abs(got.Y-want.Y) > 1e-7 {
+			t.Fatalf("node %d: got (%f, %f), want (%f, %f)", want.ID, got.X, got.Y, want.X, want.Y)
 		}
 	}
 }
@@ -253,8 +263,8 @@ func checkReadWriteDeltaCoords(t *testing.T, withLinearImport bool) {
 
 func insertAndCheck(t *testing.T, cache *DeltaCoordsCache, id int64, lon, lat float64) {
 	newNode := mknode(id)
-	newNode.Long = lon
-	newNode.Lat = lat
+	newNode.X = lon
+	newNode.Y = lat
 
 	err := cache.PutCoords([]osm.Node{newNode})
 	if err != nil {
@@ -265,7 +275,7 @@ func insertAndCheck(t *testing.T, cache *DeltaCoordsCache, id int64, lon, lat fl
 	if err != nil {
 		t.Errorf("got error after getting inserted node %d: %s", id, err)
 	}
-	if result == nil || result.Long != lon || result.Lat != lat {
+	if result == nil || result.X != lon || result.Y != lat {
 		t.Errorf("invalid coords %f, %f != %v", lon, lat, result)
 	}
 }
@@ -327,8 +337,8 @@ func BenchmarkWriteDeltaCoords(b *testing.B) {
 	nodes := make([]osm.Node, 10000)
 	for i := range nodes {
 		nodes[i].ID = rand.Int63n(50000)
-		nodes[i].Long = rand.Float64() - 0.5*360
-		nodes[i].Lat = rand.Float64() - 0.5*180
+		nodes[i].X = rand.Float64() - 0.5*360
+		nodes[i].Y = rand.Float64() - 0.5*180
 	}
 
 	b.StartTimer()
@@ -355,8 +365,8 @@ func BenchmarkReadDeltaCoords(b *testing.B) {
 	nodes := make([]osm.Node, 10000)
 	for i := range nodes {
 		nodes[i].ID = rand.Int63n(50000)
-		nodes[i].Long = rand.Float64() - 0.5*360
-		nodes[i].Lat = rand.Float64() - 0.5*180
+		nodes[i].X = rand.Float64() - 0.5*360
+		nodes[i].Y = rand.Float64() - 0.5*180
 	}
 	for _, n := range nodes {
 		if err := cache.PutCoords([]osm.Node{n}); err != nil {

@@ -6,8 +6,8 @@ import (
 
 	"github.com/pkg/errors"
 
-	osm "github.com/omniscale/go-osm/v2"
-	"github.com/omniscale/go-osm/v2/parser/diff"
+	osm "github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/go-osm/v3/parser/diff"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	_ "github.com/omniscale/imposm3/database/postgis"
@@ -181,7 +181,7 @@ func importDiffFile(
 			} else if elem.Node != nil {
 				addNode := true
 				if geometryLimiter != nil {
-					if !geometryLimiter.IntersectsBuffer(g, elem.Node.Long, elem.Node.Lat) {
+					if !geometryLimiter.IntersectsBuffer(g, elem.Node.X, elem.Node.Y) {
 						addNode = false
 						parseProgress.OutsideLimit()
 					}

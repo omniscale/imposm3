@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/omniscale/go-osm/v2/replication"
-	"github.com/omniscale/go-osm/v2/replication/internal/source"
-	"github.com/omniscale/go-osm/v2/state"
+	"github.com/omniscale/go-osm/v3/replication"
+	"github.com/omniscale/go-osm/v3/replication/internal/source"
+	"github.com/omniscale/go-osm/v3/state"
 )
 
 // NewDownloader starts a background downloader for OSM diff files (.osc.gz).

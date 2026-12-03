@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/omniscale/go-osm/v2/replication"
-	diffstate "github.com/omniscale/go-osm/v2/state"
+	"github.com/omniscale/go-osm/v3/replication"
+	diffstate "github.com/omniscale/go-osm/v3/state"
 	"github.com/omniscale/imposm3/log"
 )
 

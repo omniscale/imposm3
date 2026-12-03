@@ -5,28 +5,28 @@ import (
 	"fmt"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
 func TestWkbLineString(t *testing.T) {
-	nodes := make([]osm.Node, 5)
-	nodes[0] = osm.Node{Lat: 0, Long: 0}
-	nodes[1] = osm.Node{Lat: 1.123, Long: -0.2}
-	nodes[2] = osm.Node{Lat: 1.99, Long: 1}
-	nodes[3] = osm.Node{Lat: 0, Long: 1.1}
-	nodes[4] = osm.Node{Lat: 0, Long: 0}
+	coords := make([]osm.Coord, 5)
+	coords[0] = osm.Coord{Y: 0, X: 0}
+	coords[1] = osm.Coord{Y: 1.123, X: -0.2}
+	coords[2] = osm.Coord{Y: 1.99, X: 1}
+	coords[3] = osm.Coord{Y: 0, X: 1.1}
+	coords[4] = osm.Coord{Y: 0, X: 0}
 	for _, srid := range []int{0, 4326, 3857} {
 		t.Run(fmt.Sprint(srid), func(t *testing.T) {
 			g := geos.NewGeos()
 			g.SetHandleSrid(srid)
 			defer g.Finish()
-			line, err := LineString(g, nodes)
+			line, err := LineString(g, coords)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer g.Destroy(line)
-			want, err := NodesAsEWKBLineString(nodes, srid)
+			want, err := CoordsAsEWKBLineString(coords, srid)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -38,21 +38,21 @@ func TestWkbLineString(t *testing.T) {
 }
 
 func TestWkbPolygon(t *testing.T) {
-	nodes := make([]osm.Node, 5)
-	nodes[0] = osm.Node{Lat: 1.123, Long: -0.2}
-	nodes[1] = osm.Node{Lat: 1.99, Long: 1}
-	nodes[2] = osm.Node{Lat: 0, Long: 1.1}
-	nodes[3] = osm.Node{Lat: 0, Long: 0}
-	nodes[4] = osm.Node{Lat: 1.123, Long: -0.2}
+	coords := make([]osm.Coord, 5)
+	coords[0] = osm.Coord{Y: 1.123, X: -0.2}
+	coords[1] = osm.Coord{Y: 1.99, X: 1}
+	coords[2] = osm.Coord{Y: 0, X: 1.1}
+	coords[3] = osm.Coord{Y: 0, X: 0}
+	coords[4] = osm.Coord{Y: 1.123, X: -0.2}
 	g := geos.NewGeos()
 	defer g.Finish()
 
-	geom, err := Polygon(g, nodes)
+	geom, err := Polygon(g, coords)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := g.AsEWKB(geom)
-	got, err := NodesAsEWKBPolygon(nodes, 0)
+	got, err := CoordsAsEWKBPolygon(coords, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

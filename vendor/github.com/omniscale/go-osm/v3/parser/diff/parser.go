@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/omniscale/go-osm/v2"
-	"github.com/omniscale/go-osm/v2/parser/internal/readerutil"
-	"github.com/omniscale/go-osm/v2/parser/internal/xmlutil"
+	"github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/go-osm/v3/parser/internal/readerutil"
+	"github.com/omniscale/go-osm/v3/parser/internal/xmlutil"
 )
 
 // Parser is a stream based parser for OSM diff files (.osc).
@@ -283,9 +283,9 @@ func parseNodeCoordinates(start xml.StartElement, node *osm.Node) error {
 		var limit float64
 		switch attr.Name.Local {
 		case "lat":
-			coord, limit, hasLat = &node.Lat, 90, true
+			coord, limit, hasLat = &node.Y, 90, true
 		case "lon":
-			coord, limit, hasLon = &node.Long, 180, true
+			coord, limit, hasLon = &node.X, 180, true
 		default:
 			continue
 		}

@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 type codepoint rune

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func TestTagsAsAndFromArray(t *testing.T) {

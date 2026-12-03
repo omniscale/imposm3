@@ -28,11 +28,15 @@ type Metadata struct {
 	Changeset int64
 }
 
-// A Node contains lat/long coordinates.
+// Coord is an XY pair. In geographic coordinates X is longitude and Y is latitude.
+type Coord struct {
+	X, Y float64
+}
+
+// A Node is an OSM element with a coordinate.
 type Node struct {
 	Element
-	Lat  float64
-	Long float64
+	Coord
 }
 
 // A Way references one or more nodes by IDs.
@@ -40,9 +44,9 @@ type Way struct {
 	Element
 	// Refs specifies an ordered list of all node IDs that define this way.
 	Refs []int64
-	// Nodes specifies an ordered list of the actual nodes. Nodes can be empty
-	// if the information is not available (e.g. during parsing).
-	Nodes []Node
+	// Coords holds the resolved node coordinates in Refs order.
+	// The PBF and diff parsers leave Coords nil.
+	Coords []Coord
 }
 
 // IsClosed returns whether the first and last nodes are the same.

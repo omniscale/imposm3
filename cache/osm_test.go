@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func TestOpenExistingCache(t *testing.T) {
@@ -279,7 +279,7 @@ func TestReverseIndexReportsCorruptBunch(t *testing.T) {
 	}
 	_, err = idx.GetRefs(1)
 	check(err)
-	way := &osm.Way{Element: osm.Element{ID: 2}, Nodes: []osm.Node{{Element: osm.Element{ID: 1}}}}
+	way := &osm.Way{Element: osm.Element{ID: 2}, Refs: []int64{1}}
 	check(idx.AddFromWay(way))
 	check(idx.DeleteRef(1, 2))
 	if err := idx.SetLinearImport(true); err != nil {

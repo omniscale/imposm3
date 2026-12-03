@@ -3,7 +3,7 @@ package mapping
 import (
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func BenchmarkTagMatch(b *testing.B) {

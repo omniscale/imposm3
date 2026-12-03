@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	osm "github.com/omniscale/go-osm/v2"
-	diffstate "github.com/omniscale/go-osm/v2/state"
+	osm "github.com/omniscale/go-osm/v3"
+	diffstate "github.com/omniscale/go-osm/v3/state"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/geom"
 	"github.com/omniscale/imposm3/geom/geos"
@@ -728,7 +728,7 @@ func TestComplete(t *testing.T) {
 	t.Run("UpdatedLandusage", func(t *testing.T) {
 		// Multipolygon relation was modified
 
-		nd := osm.Node{Long: 13.4, Lat: 47.5}
+		nd := osm.Node{Coord: osm.Coord{X: 13.4, Y: 47.5}}
 		proj.NodeToMerc(&nd)
 		point, err := geom.Point(ts.g, nd)
 		if err != nil {

@@ -3,6 +3,8 @@ package geos
 import (
 	"fmt"
 	"testing"
+
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func TestFinishReleasesWriter(t *testing.T) {
@@ -45,9 +47,9 @@ func BenchmarkWKB(b *testing.B) {
 	g := NewGeos()
 	defer g.Finish()
 
-	xy := make([][2]float64, 10)
+	xy := make([]osm.Coord, 10)
 	for i := range xy {
-		xy[i][0] = float64(i * 10)
+		xy[i].X = float64(i * 10)
 	}
 	for b.Loop() {
 		cs, err := g.CoordSeqFromXY(xy)

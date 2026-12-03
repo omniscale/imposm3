@@ -4,7 +4,7 @@ import (
 	"errors"
 	"math"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 )
@@ -40,7 +40,7 @@ var (
 )
 
 func Point(g *geos.Geos, node osm.Node) (*geos.Geom, error) {
-	geom := g.Point(node.Long, node.Lat)
+	geom := g.Point(node.X, node.Y)
 	if geom == nil {
 		return nil, newGeometryError("couldn't create point", 1)
 	}
@@ -48,56 +48,48 @@ func Point(g *geos.Geos, node osm.Node) (*geos.Geom, error) {
 	return geom, nil
 }
 
-func nodesEqual(a, b osm.Node) bool {
-	if d := a.Long - b.Long; math.Abs(d) < 1e-9 {
-		if d := a.Lat - b.Lat; math.Abs(d) < 1e-9 {
+func coordsEqual(a, b osm.Coord) bool {
+	if d := a.X - b.X; math.Abs(d) < 1e-9 {
+		if d := a.Y - b.Y; math.Abs(d) < 1e-9 {
 			return true
 		}
 	}
 	return false
 }
 
-func unduplicateNodes(nodes []osm.Node) []osm.Node {
-	if len(nodes) < 2 {
-		return nodes
+func unduplicateCoords(coords []osm.Coord) []osm.Coord {
+	if len(coords) < 2 {
+		return coords
 	}
 	foundDup := false
-	for i := 1; i < len(nodes); i++ {
-		if nodesEqual(nodes[i-1], nodes[i]) {
+	for i := 1; i < len(coords); i++ {
+		if coordsEqual(coords[i-1], coords[i]) {
 			foundDup = true
 			break
 		}
 	}
 	if !foundDup {
-		return nodes
+		return coords
 	}
 
-	result := make([]osm.Node, 0, len(nodes))
-	result = append(result, nodes[0])
-	for i := 1; i < len(nodes); i++ {
-		if nodesEqual(nodes[i-1], nodes[i]) {
+	result := make([]osm.Coord, 0, len(coords))
+	result = append(result, coords[0])
+	for i := 1; i < len(coords); i++ {
+		if coordsEqual(coords[i-1], coords[i]) {
 			continue
 		}
-		result = append(result, nodes[i])
+		result = append(result, coords[i])
 	}
 	return result
 }
 
-func nodesXY(nodes []osm.Node) [][2]float64 {
-	xy := make([][2]float64, len(nodes))
-	for i, nd := range nodes {
-		xy[i] = [2]float64{nd.Long, nd.Lat}
-	}
-	return xy
-}
-
-func LineString(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
-	nodes = unduplicateNodes(nodes)
-	if len(nodes) < 2 {
+func LineString(g *geos.Geos, coords []osm.Coord) (*geos.Geom, error) {
+	coords = unduplicateCoords(coords)
+	if len(coords) < 2 {
 		return nil, ErrorOneNodeWay
 	}
 
-	coordSeq, err := g.CoordSeqFromXY(nodesXY(nodes))
+	coordSeq, err := g.CoordSeqFromXY(coords)
 	if err != nil {
 		return nil, err
 	}
@@ -109,13 +101,13 @@ func LineString(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
 	return geom, nil
 }
 
-func Polygon(g *geos.Geos, nodes []osm.Node) (*geos.Geom, error) {
-	nodes = unduplicateNodes(nodes)
-	if len(nodes) < 4 {
+func Polygon(g *geos.Geos, coords []osm.Coord) (*geos.Geom, error) {
+	coords = unduplicateCoords(coords)
+	if len(coords) < 4 {
 		return nil, ErrorNoRing
 	}
 
-	coordSeq, err := g.CoordSeqFromXY(nodesXY(nodes))
+	coordSeq, err := g.CoordSeqFromXY(coords)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +136,9 @@ func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
 }
 
 func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
-	xy := make([][2]float64, len(ls))
+	xy := make([]osm.Coord, len(ls))
 	for i, p := range ls {
-		xy[i] = [2]float64{p.Long, p.Lat}
+		xy[i] = osm.Coord{X: p.Long, Y: p.Lat}
 	}
 	coordSeq, err := g.CoordSeqFromXY(xy)
 	if err != nil {

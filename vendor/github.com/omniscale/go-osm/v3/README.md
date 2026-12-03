@@ -4,7 +4,7 @@ go-osm
 go-osm is a Go library for parsing OpenStreetMap data and following replication
 updates. It is used by Imposm.
 
-[API documentation on pkg.go.dev](https://pkg.go.dev/github.com/omniscale/go-osm)
+[API documentation on pkg.go.dev](https://pkg.go.dev/github.com/omniscale/go-osm/v3)
 
 ### License
 
@@ -12,7 +12,7 @@ go-osm is released as open source under the Apache License 2.0. See LICENSE.
 
 ### Reading OSM data
 
-The root package, `github.com/omniscale/go-osm/v2`, defines the types shared
+The root package, `github.com/omniscale/go-osm/v3`, defines the types shared
 by all parsers, including `osm.Node`, `osm.Way`, and `osm.Relation`. Choose a
 subpackage under `parser` for your input format. Each parser reads from an
 `io.Reader` and accepts a `context.Context` for cancellation.
@@ -59,10 +59,18 @@ check `seq.Error`, then open `seq.Filename` with the corresponding parser.
 For diff replication, [state](state) reads and writes `state.txt` files. Save
 the last successfully applied sequence and resume at that number plus one.
 
-### Migrating to v2
+### Migrating to v3
 
-Import `github.com/omniscale/go-osm/v2` and add `/v2` before the subpackage
-name in each import, for example `github.com/omniscale/go-osm/v2/parser/pbf`.
+Use `github.com/omniscale/go-osm/v3` for the root package and its subpackages,
+for example `github.com/omniscale/go-osm/v3/parser/pbf`.
+
+- `osm.Node` embeds `osm.Coord`. Use `node.X` for longitude and `node.Y` for
+  latitude. In struct literals, write `osm.Node{Coord: osm.Coord{X: lon, Y: lat}}`.
+- `Way.Coords []osm.Coord` replaces `Way.Nodes []osm.Node`. The PBF and diff
+  parsers populate `way.Refs` and leave `way.Coords` nil. When resolving a way,
+  store each referenced node's `Coord` at the matching index in `way.Coords`.
+
+If upgrading from a release before v2, also update the parser calls.
 
 - Use `p.Header(ctx)` to read a PBF header before parsing. After a successful
   header read, `p.Parse(ctx)` can use a separate deadline and reuse the header.

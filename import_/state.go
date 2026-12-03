@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/omniscale/go-osm/v2/parser/pbf"
-	"github.com/omniscale/go-osm/v2/state"
+	"github.com/omniscale/go-osm/v3/parser/pbf"
+	"github.com/omniscale/go-osm/v3/state"
 	"github.com/pkg/errors"
 )
 

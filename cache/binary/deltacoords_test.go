@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 type fataler interface {
@@ -21,11 +21,11 @@ func compareNodes(t fataler, a []osm.Node, b []osm.Node) {
 		if a[i].ID != b[i].ID {
 			t.Fatalf("id did not match %d != %d", a[i].ID, b[i].ID)
 		}
-		if math.Abs(a[i].Long-b[i].Long) > 1e-7 {
-			t.Fatalf("long did not match %v != %v", a[i].Long, b[i].Long)
+		if math.Abs(a[i].X-b[i].X) > 1e-7 {
+			t.Fatalf("long did not match %v != %v", a[i].X, b[i].X)
 		}
-		if math.Abs(a[i].Lat-b[i].Lat) > 1e-7 {
-			t.Fatalf("lat did not match %v != %v", a[i].Lat, b[i].Lat)
+		if math.Abs(a[i].Y-b[i].Y) > 1e-7 {
+			t.Fatalf("lat did not match %v != %v", a[i].Y, b[i].Y)
 		}
 	}
 }
@@ -36,7 +36,7 @@ func init() {
 	nodes = make([]osm.Node, 64)
 	offset := rand.Int63n(1e10)
 	for i := range nodes {
-		nodes[i] = osm.Node{Element: osm.Element{ID: offset + rand.Int63n(1000)}, Long: rand.Float64()*360 - 180, Lat: rand.Float64()*180 - 90}
+		nodes[i] = osm.Node{Element: osm.Element{ID: offset + rand.Int63n(1000)}, Coord: osm.Coord{X: rand.Float64()*360 - 180, Y: rand.Float64()*180 - 90}}
 	}
 }
 

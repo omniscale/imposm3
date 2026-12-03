@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
 )
@@ -33,20 +33,12 @@ func TestDiffCache(t *testing.T) {
 
 	w1 := osm.Way{}
 	w1.ID = 100
-	w1.Nodes = []osm.Node{
-		{Element: osm.Element{ID: 1000}},
-		{Element: osm.Element{ID: 1001}},
-		{Element: osm.Element{ID: 1002}},
-	}
+	w1.Refs = []int64{1000, 1001, 1002}
 	cache.AddFromWay(&w1)
 
 	w2 := osm.Way{}
 	w2.ID = 200
-	w2.Nodes = []osm.Node{
-		{Element: osm.Element{ID: 1002}},
-		{Element: osm.Element{ID: 1003}},
-		{Element: osm.Element{ID: 1004}},
-	}
+	w2.Refs = []int64{1002, 1003, 1004}
 	cache.AddFromWay(&w2)
 
 	cache.DeleteFromWay(&w1)
@@ -68,9 +60,9 @@ func TestConcurrentRefAdds(t *testing.T) {
 	defer index.Close()
 
 	// All ways share the same nodes, so their updates touch the same bunch.
-	nodes := make([]osm.Node, 64)
-	for i := range nodes {
-		nodes[i].ID = int64(64 + i)
+	refs := make([]int64, 64)
+	for i := range refs {
+		refs[i] = int64(64 + i)
 	}
 	wayIDs := make([]int64, 16)
 	start := make(chan struct{})
@@ -80,15 +72,15 @@ func TestConcurrentRefAdds(t *testing.T) {
 		wayIDs[i] = wayID
 		wg.Go(func() {
 			<-start
-			index.AddFromWay(&osm.Way{Element: osm.Element{ID: wayID}, Nodes: nodes})
+			index.AddFromWay(&osm.Way{Element: osm.Element{ID: wayID}, Refs: refs})
 		})
 	}
 	close(start)
 	wg.Wait()
 
-	for _, node := range nodes {
-		if got := index.mustGetRefs(t, node.ID); !slices.Equal(got, wayIDs) {
-			t.Fatalf("node %d: got way refs %v, want %v", node.ID, got, wayIDs)
+	for _, id := range refs {
+		if got := index.mustGetRefs(t, id); !slices.Equal(got, wayIDs) {
+			t.Fatalf("node %d: got way refs %v, want %v", id, got, wayIDs)
 		}
 	}
 }
@@ -103,10 +95,7 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 	// The way crosses bunch boundaries, repeats a node, and shares a node
 	// with another way. Its node order is significant for geometry.
 	nodeIDs := []int64{130, 63, 65, 64, 63, 1}
-	way := osm.Way{Element: osm.Element{ID: 42}}
-	for _, id := range nodeIDs {
-		way.Nodes = append(way.Nodes, osm.Node{Element: osm.Element{ID: id}})
-	}
+	way := osm.Way{Element: osm.Element{ID: 42}, Refs: slices.Clone(nodeIDs)}
 	if err := index.Coords.addRefs([]int64{64}, 42); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +116,7 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 
 	index.Coords.AddFromWay(&way)
 	for i, id := range nodeIDs {
-		if way.Nodes[i].ID != id {
+		if way.Refs[i] != id {
 			t.Fatalf("way node %d moved", id)
 		}
 		want := []int64{42}
@@ -179,12 +168,12 @@ func TestLinearImportWayAndRelationRefs(t *testing.T) {
 	// submission and merge the second parent's refs into the flushed bunches.
 	const numNodes = 513
 	for _, parent := range []int64{42, 43} {
-		way := osm.Way{Nodes: make([]osm.Node, numNodes)}
+		way := osm.Way{Refs: make([]int64, numNodes)}
 		way.ID = parent
 		members := make([]osm.Member, 0, 2*numNodes)
-		for i := range way.Nodes {
+		for i := range way.Refs {
 			id := int64(i + 1)
-			way.Nodes[i].ID = id
+			way.Refs[i] = id
 			members = append(members, osm.Member{ID: id, Type: osm.NodeMember},
 				osm.Member{ID: id + 1000, Type: osm.WayMember})
 		}
@@ -197,7 +186,7 @@ func TestLinearImportWayAndRelationRefs(t *testing.T) {
 		if err := index.Ways.AddFromMembers(parent, members); err != nil {
 			t.Fatal(err)
 		}
-		clear(way.Nodes)
+		clear(way.Refs)
 		clear(members)
 		if parent == 42 {
 			if err := index.Flush(); err != nil {
@@ -290,9 +279,9 @@ func BenchmarkAddFromWayExistingRefs(b *testing.B) {
 
 	// Rebuilding a relation revisits the refs of its unchanged member ways.
 	// Interleave eight nodes from each of 64 bunches.
-	way := osm.Way{Element: osm.Element{ID: 42}, Nodes: make([]osm.Node, 512)}
-	for i := range way.Nodes {
-		way.Nodes[i].ID = int64((1+i%64)*64 + i/64)
+	way := osm.Way{Element: osm.Element{ID: 42}, Refs: make([]int64, 512)}
+	for i := range way.Refs {
+		way.Refs[i] = int64((1+i%64)*64 + i/64)
 	}
 	index.AddFromWay(&way)
 	b.ReportAllocs()

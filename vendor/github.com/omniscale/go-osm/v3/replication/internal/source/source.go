@@ -15,7 +15,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/omniscale/go-osm/v2/replication"
+	"github.com/omniscale/go-osm/v3/replication"
 )
 
 var isDebug = false

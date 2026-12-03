@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/log"
 )
@@ -29,8 +29,9 @@ type ways map[string]*way
 type relations map[string]*relation
 
 type node struct {
-	osm.Node
-	Ways ways `json:"ways,omitempty"`
+	osm.Element
+	Lat, Long float64
+	Ways      ways `json:"ways,omitempty"`
 }
 
 type way struct {
@@ -121,7 +122,7 @@ func collectNodes(osmCache *cache.OSMCache, diffCache *cache.DiffCache, ids []in
 			}
 		}
 		if n != nil {
-			ns[sid] = &node{*n, nil}
+			ns[sid] = &node{Element: n.Element, Lat: n.Y, Long: n.X}
 			if deps {
 				ways, err := diffCache.Coords.GetRefs(id)
 				if err != nil {

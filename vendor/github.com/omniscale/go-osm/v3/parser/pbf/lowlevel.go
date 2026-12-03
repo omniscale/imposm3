@@ -10,7 +10,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf"
+	"github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf"
 	"google.golang.org/protobuf/proto"
 )
 

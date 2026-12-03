@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/expire"
@@ -95,7 +95,7 @@ func (ww *WayWriter) writeWay(g *geos.Geos, w *osm.Way) error {
 		}
 		return err
 	}
-	ww.NodesToSrid(w.Nodes)
+	ww.CoordsToSrid(w.Coords)
 	line, polygon := insertNotMatched, insertNotMatched
 	var err error
 	if len(lines) > 0 {
@@ -120,7 +120,7 @@ func (ww *WayWriter) writeWay(g *geos.Geos, w *osm.Way) error {
 	}
 	inserted := line == insertSucceeded || polygon == insertSucceeded
 	if inserted && !invalid && ww.expireor != nil {
-		expire.ExpireProjectedNodes(ww.expireor, w.Nodes, ww.srid, polygon == insertSucceeded)
+		expire.ExpireProjectedCoords(ww.expireor, w.Coords, ww.srid, polygon == insertSucceeded)
 	}
 	if (invalid || inserted) && ww.diffCache != nil {
 		return ww.diffCache.Coords.AddFromWay(w)
@@ -143,7 +143,7 @@ func (ww *WayWriter) buildAndInsert(
 	var geosgeom *geos.Geom
 
 	if isPolygon {
-		geosgeom, err = geomp.Polygon(g, way.Nodes)
+		geosgeom, err = geomp.Polygon(g, way.Coords)
 		if err == nil {
 			polygon := geosgeom
 			geosgeom, err = g.MakeValid(polygon)
@@ -152,7 +152,7 @@ func (ww *WayWriter) buildAndInsert(
 			}
 		}
 	} else {
-		geosgeom, err = geomp.LineString(g, way.Nodes)
+		geosgeom, err = geomp.LineString(g, way.Coords)
 	}
 	if err != nil {
 		logInvalidGeometry(err)

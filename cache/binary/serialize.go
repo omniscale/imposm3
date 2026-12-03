@@ -3,7 +3,7 @@ package binary
 import (
 	"fmt"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 const coordFactor float64 = 11930464.7083 // ((2<<31)-1)/360.0
@@ -18,7 +18,7 @@ func IntToCoord(coord uint32) float64 {
 
 func MarshalNode(node *osm.Node) ([]byte, error) {
 	pbfNode := &Node{}
-	pbfNode.fromWgsCoord(node.Long, node.Lat)
+	pbfNode.fromWgsCoord(node.X, node.Y)
 	pbfNode.Tags = tagsAsArray(node.Tags)
 	return pbfNode.Marshal()
 }
@@ -31,7 +31,7 @@ func UnmarshalNode(data []byte) (node *osm.Node, err error) {
 	}
 
 	node = &osm.Node{}
-	node.Long, node.Lat = pbfNode.wgsCoord()
+	node.X, node.Y = pbfNode.wgsCoord()
 	node.Tags, err = tagsFromArray(pbfNode.Tags)
 	return node, err
 }

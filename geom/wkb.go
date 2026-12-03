@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 const (
@@ -13,9 +13,9 @@ const (
 	wkbPolygonType    = 3
 )
 
-func NodesAsEWKBLineString(nodes []osm.Node, srid int) ([]byte, error) {
-	nodes = unduplicateNodes(nodes)
-	if len(nodes) < 2 {
+func CoordsAsEWKBLineString(coords []osm.Coord, srid int) ([]byte, error) {
+	coords = unduplicateCoords(coords)
+	if len(coords) < 2 {
 		return nil, ErrorOneNodeWay
 	}
 	buf := &bytes.Buffer{}
@@ -26,18 +26,18 @@ func NodesAsEWKBLineString(nodes []osm.Node, srid int) ([]byte, error) {
 	} else {
 		binary.Write(buf, binary.LittleEndian, uint32(wkbLineStringType))
 	}
-	binary.Write(buf, binary.LittleEndian, uint32(len(nodes)))
+	binary.Write(buf, binary.LittleEndian, uint32(len(coords)))
 
-	for _, nd := range nodes {
-		binary.Write(buf, binary.LittleEndian, nd.Long)
-		binary.Write(buf, binary.LittleEndian, nd.Lat)
+	for _, nd := range coords {
+		binary.Write(buf, binary.LittleEndian, nd.X)
+		binary.Write(buf, binary.LittleEndian, nd.Y)
 	}
 
 	return buf.Bytes(), nil
 }
 
-func NodesAsEWKBPolygon(nodes []osm.Node, srid int) ([]byte, error) {
-	// TODO undup nodes and check if closed
+func CoordsAsEWKBPolygon(coords []osm.Coord, srid int) ([]byte, error) {
+	// TODO undup coords and check if closed
 	buf := &bytes.Buffer{}
 	binary.Write(buf, binary.LittleEndian, uint8(1)) // little endian
 	if srid != 0 {
@@ -47,11 +47,11 @@ func NodesAsEWKBPolygon(nodes []osm.Node, srid int) ([]byte, error) {
 		binary.Write(buf, binary.LittleEndian, uint32(wkbPolygonType))
 	}
 	binary.Write(buf, binary.LittleEndian, uint32(1)) // one ring
-	binary.Write(buf, binary.LittleEndian, uint32(len(nodes)))
+	binary.Write(buf, binary.LittleEndian, uint32(len(coords)))
 
-	for _, nd := range nodes {
-		binary.Write(buf, binary.LittleEndian, nd.Long)
-		binary.Write(buf, binary.LittleEndian, nd.Lat)
+	for _, nd := range coords {
+		binary.Write(buf, binary.LittleEndian, nd.X)
+		binary.Write(buf, binary.LittleEndian, nd.Y)
 	}
 
 	return buf.Bytes(), nil

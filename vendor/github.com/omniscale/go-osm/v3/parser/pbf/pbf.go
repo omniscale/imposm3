@@ -7,8 +7,8 @@ import (
 	"math/bits"
 	"time"
 
-	"github.com/omniscale/go-osm/v2"
-	"github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf"
+	"github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf"
 )
 
 func decodeTimestamp(ticks int64, granularity int32) (time.Time, error) {
@@ -83,14 +83,14 @@ func decodeCoordinate(raw, offset, granularity int64) (float64, bool) {
 func setNodeCoordinates(node *osm.Node, lat, lon int64, block *osmpbf.PrimitiveBlock) error {
 	granularity := int64(block.GetGranularity())
 	var ok bool
-	if node.Lat, ok = decodeCoordinate(lat, block.GetLatOffset(), granularity); !ok {
+	if node.Y, ok = decodeCoordinate(lat, block.GetLatOffset(), granularity); !ok {
 		return fmt.Errorf("PBF node %d: latitude overflow", node.ID)
 	}
-	if node.Long, ok = decodeCoordinate(lon, block.GetLonOffset(), granularity); !ok {
+	if node.X, ok = decodeCoordinate(lon, block.GetLonOffset(), granularity); !ok {
 		return fmt.Errorf("PBF node %d: longitude overflow", node.ID)
 	}
-	if node.Lat < -90 || node.Lat > 90 || node.Long < -180 || node.Long > 180 {
-		return fmt.Errorf("PBF node %d: coordinates out of range: lat=%g lon=%g", node.ID, node.Lat, node.Long)
+	if node.Y < -90 || node.Y > 90 || node.X < -180 || node.X > 180 {
+		return fmt.Errorf("PBF node %d: coordinates out of range: lat=%g lon=%g", node.ID, node.Y, node.X)
 	}
 	return nil
 }

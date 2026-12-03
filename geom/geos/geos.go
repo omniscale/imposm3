@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"unsafe"
 
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/log"
 )
 
@@ -159,10 +160,10 @@ func (g *Geos) ExteriorRing(geom *Geom) *Geom {
 }
 
 func (g *Geos) BoundsPolygon(bounds Bounds) *Geom {
-	coordSeq, err := g.CoordSeqFromXY([][2]float64{
-		{bounds.MinX, bounds.MinY}, {bounds.MaxX, bounds.MinY},
-		{bounds.MaxX, bounds.MaxY}, {bounds.MinX, bounds.MaxY},
-		{bounds.MinX, bounds.MinY},
+	coordSeq, err := g.CoordSeqFromXY([]osm.Coord{
+		{X: bounds.MinX, Y: bounds.MinY}, {X: bounds.MaxX, Y: bounds.MinY},
+		{X: bounds.MaxX, Y: bounds.MaxY}, {X: bounds.MinX, Y: bounds.MaxY},
+		{X: bounds.MinX, Y: bounds.MinY},
 	})
 	if err != nil {
 		return nil

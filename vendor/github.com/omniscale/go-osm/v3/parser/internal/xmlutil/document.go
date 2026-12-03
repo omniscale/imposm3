@@ -10,7 +10,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/omniscale/go-osm/v2/parser/internal/readerutil"
+	"github.com/omniscale/go-osm/v3/parser/internal/readerutil"
 )
 
 // Document shares one byte reader between the XML decoder and the document

@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
@@ -37,7 +37,7 @@ func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
 			copy(tmp, buf)
 			buf = tmp
 		}
-		long := int64(CoordToInt(nodes[i].Long))
+		long := int64(CoordToInt(nodes[i].X))
 		nextPos += binary.PutVarint(buf[nextPos:], long-lastLong)
 		lastLong = long
 	}
@@ -49,7 +49,7 @@ func MarshalDeltaNodes(nodes []osm.Node, buf []byte) []byte {
 			copy(tmp, buf)
 			buf = tmp
 		}
-		lat := int64(CoordToInt(nodes[i].Lat))
+		lat := int64(CoordToInt(nodes[i].Y))
 		nextPos += binary.PutVarint(buf[nextPos:], lat-lastLat)
 		lastLat = lat
 	}
@@ -92,7 +92,7 @@ func UnmarshalDeltaNodes(buf []byte, nodes []osm.Node) ([]osm.Node, error) {
 		}
 		offset += n
 		long = lastLong + long
-		nodes[i].Long = IntToCoord(uint32(long))
+		nodes[i].X = IntToCoord(uint32(long))
 		lastLong = long
 	}
 
@@ -104,7 +104,7 @@ func UnmarshalDeltaNodes(buf []byte, nodes []osm.Node) ([]osm.Node, error) {
 		}
 		offset += n
 		lat = lastLat + lat
-		nodes[i].Lat = IntToCoord(uint32(lat))
+		nodes[i].Y = IntToCoord(uint32(lat))
 		lastLat = lat
 	}
 

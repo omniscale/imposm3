@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	osm "github.com/omniscale/go-osm/v2"
-	"github.com/omniscale/go-osm/v2/parser/pbf"
+	osm "github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/go-osm/v3/parser/pbf"
 	osmcache "github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
@@ -283,7 +283,7 @@ func limitNodes(limiter *limit.Limiter, nodes []osm.Node, progress *stats.Statis
 	g := geos.NewGeos()
 	defer g.Finish()
 	for i := range nodes {
-		if !limiter.IntersectsBuffer(g, nodes[i].Long, nodes[i].Lat) {
+		if !limiter.IntersectsBuffer(g, nodes[i].X, nodes[i].Y) {
 			nodes[i].ID = osmcache.SKIP
 			if progress != nil {
 				progress.OutsideLimit()

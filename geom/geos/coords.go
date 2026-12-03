@@ -6,14 +6,18 @@ package geos
 #include <stdlib.h>
 */
 import "C"
-import "math"
+import (
+	"math"
+
+	osm "github.com/omniscale/go-osm/v3"
+)
 
 type CoordSeq struct {
 	v *C.GEOSCoordSequence
 }
 
 // CoordSeqFromXY copies XY pairs into a two-dimensional GEOS coordinate sequence.
-func (g *Geos) CoordSeqFromXY(xy [][2]float64) (*CoordSeq, error) {
+func (g *Geos) CoordSeqFromXY(xy []osm.Coord) (*CoordSeq, error) {
 	if uint64(len(xy)) > math.MaxUint32 {
 		return nil, CreateError("too many coordinates for CoordSeq")
 	}
@@ -22,7 +26,8 @@ func (g *Geos) CoordSeqFromXY(xy [][2]float64) (*CoordSeq, error) {
 		// GEOS 3.10 and 3.11 infer three dimensions from an empty buffer.
 		seq = C.GEOSCoordSeq_create_r(g.v, 0, 2)
 	} else {
-		seq = C.GEOSCoordSeq_copyFromBuffer_r(g.v, (*C.double)(&xy[0][0]), C.uint(len(xy)), 0, 0)
+		// GEOS reads each Coord as two consecutive doubles, X then Y.
+		seq = C.GEOSCoordSeq_copyFromBuffer_r(g.v, (*C.double)(&xy[0].X), C.uint(len(xy)), 0, 0)
 	}
 	if seq == nil {
 		return nil, CreateError("could not create CoordSeq")

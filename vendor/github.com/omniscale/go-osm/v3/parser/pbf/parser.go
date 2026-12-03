@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/omniscale/go-osm/v2"
-	"github.com/omniscale/go-osm/v2/parser/internal/readerutil"
-	"github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf"
+	"github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/go-osm/v3/parser/internal/readerutil"
+	"github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf"
 )
 
 type Config struct {

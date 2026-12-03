@@ -1,20 +1,23 @@
 package geom
 
 import (
+	"fmt"
+	"runtime"
+	"runtime/metrics"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
 func TestLineString(t *testing.T) {
-	nodes := make([]osm.Node, 2)
-	nodes[0] = osm.Node{Lat: 0, Long: 0}
-	nodes[1] = osm.Node{Lat: 0, Long: 10}
+	coords := make([]osm.Coord, 2)
+	coords[0] = osm.Coord{Y: 0, X: 0}
+	coords[1] = osm.Coord{Y: 0, X: 10}
 	g := geos.NewGeos()
 	defer g.Finish()
-	geom, err := LineString(g, nodes)
+	geom, err := LineString(g, coords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,15 +28,15 @@ func TestLineString(t *testing.T) {
 }
 
 func TestPolygon(t *testing.T) {
-	nodes := []osm.Node{
-		{Lat: 0, Long: 0},
-		{Lat: 0, Long: 10},
-		{Lat: 10, Long: 10},
-		{Lat: 0, Long: 0},
+	coords := []osm.Coord{
+		{Y: 0, X: 0},
+		{Y: 0, X: 10},
+		{Y: 10, X: 10},
+		{Y: 0, X: 0},
 	}
 	g := geos.NewGeos()
 	defer g.Finish()
-	geom, err := Polygon(g, nodes)
+	geom, err := Polygon(g, coords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,14 +47,14 @@ func TestPolygon(t *testing.T) {
 }
 
 func TestPolygonNotClosed(t *testing.T) {
-	nodes := []osm.Node{
-		{Lat: 0, Long: 0},
-		{Lat: 0, Long: 10},
-		{Lat: 10, Long: 10},
+	coords := []osm.Coord{
+		{Y: 0, X: 0},
+		{Y: 0, X: 10},
+		{Y: 10, X: 10},
 	}
 	g := geos.NewGeos()
 	defer g.Finish()
-	_, err := Polygon(g, nodes)
+	_, err := Polygon(g, coords)
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -87,16 +90,16 @@ func TestPolygonFromGeoJSON(t *testing.T) {
 }
 
 func TestPolygonIntersection(t *testing.T) {
-	nodes := []osm.Node{
-		{Lat: 0, Long: 0},
-		{Lat: 0, Long: 10},
-		{Lat: 10, Long: 10},
-		{Lat: 10, Long: 0},
-		{Lat: 0, Long: 0},
+	coords := []osm.Coord{
+		{Y: 0, X: 0},
+		{Y: 0, X: 10},
+		{Y: 10, X: 10},
+		{Y: 10, X: 0},
+		{Y: 0, X: 0},
 	}
 	g := geos.NewGeos()
 	defer g.Finish()
-	geom, err := Polygon(g, nodes)
+	geom, err := Polygon(g, coords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,51 +111,116 @@ func TestPolygonIntersection(t *testing.T) {
 	}
 }
 
+// benchmarkGC samples process-wide collection pauses and GC CPU excluding idle marking.
+func benchmarkGC() (pauseNS uint64, cpuSeconds float64) {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	samples := []metrics.Sample{
+		{Name: "/cpu/classes/gc/total:cpu-seconds"},
+		{Name: "/cpu/classes/gc/mark/idle:cpu-seconds"},
+	}
+	metrics.Read(samples)
+	return mem.PauseTotalNs, samples[0].Value.Float64() - samples[1].Value.Float64()
+}
+
 func BenchmarkLineString(b *testing.B) {
+	benchmarkLineStrings(b, func(b *testing.B, coords []osm.Coord) {
+		g := geos.NewGeos()
+		defer g.Finish()
+		for b.Loop() {
+			line, err := LineString(g, coords)
+			if err != nil {
+				b.Fatal(err)
+			}
+			g.Destroy(line)
+		}
+	})
+}
+
+func BenchmarkLineStringParallel(b *testing.B) {
+	benchmarkLineStrings(b, func(b *testing.B, coords []osm.Coord) {
+		b.RunParallel(func(pb *testing.PB) {
+			g := geos.NewGeos()
+			defer g.Finish()
+			for pb.Next() {
+				line, err := LineString(g, coords)
+				if err != nil {
+					b.Error(err)
+					return
+				}
+				g.Destroy(line)
+			}
+		})
+	})
+}
+
+func benchmarkLineStrings(b *testing.B, run func(*testing.B, []osm.Coord)) {
+	for _, n := range []int{2, 4, 8, 16, 64, 256, 1024, 2000} {
+		b.Run(fmt.Sprintf("nodes=%d", n), func(b *testing.B) {
+			coords := make([]osm.Coord, n)
+			for i := range coords {
+				coords[i] = osm.Coord{X: float64(i), Y: float64(i % 2)}
+			}
+			b.ReportAllocs()
+			pauseBefore, cpuBefore := benchmarkGC()
+			b.ResetTimer()
+			run(b, coords)
+			b.StopTimer()
+			pauseAfter, cpuAfter := benchmarkGC()
+			b.ReportMetric(float64(pauseAfter-pauseBefore)/float64(b.N), "gc-pause-ns/op")
+			b.ReportMetric(100*float64(pauseAfter-pauseBefore)/float64(b.Elapsed()), "gc-pause-wall-%")
+			b.ReportMetric((cpuAfter-cpuBefore)*1e9/float64(b.N), "gc-cpu-ns/op")
+		})
+	}
+}
+
+func BenchmarkLineStringEWKB(b *testing.B) {
 	size := 16
-	nodes := make([]osm.Node, size)
+	coords := make([]osm.Coord, size)
 	for i := range size {
-		nodes[i] = osm.Node{Lat: 0, Long: float64(i)}
+		coords[i] = osm.Coord{Y: 0, X: float64(i)}
 	}
 	g := geos.NewGeos()
 	g.SetHandleSrid(4326)
 	defer g.Finish()
 
-	for i := 0; i < b.N; i++ {
-		geom, err := LineString(g, nodes)
+	b.ReportAllocs()
+	for b.Loop() {
+		geom, err := LineString(g, coords)
 		if err != nil {
 			b.Fatal(err)
 		}
 		g.AsEWKB(geom)
+		g.Destroy(geom)
 	}
 }
 
 func BenchmarkLineStringNoGeos(b *testing.B) {
 	size := 16
-	nodes := make([]osm.Node, size)
+	coords := make([]osm.Coord, size)
 	for i := range size {
-		nodes[i] = osm.Node{Lat: 0, Long: float64(i)}
+		coords[i] = osm.Coord{Y: 0, X: float64(i)}
 	}
 
 	for i := 0; i < b.N; i++ {
-		NodesAsEWKBLineString(nodes, 4326)
+		CoordsAsEWKBLineString(coords, 4326)
 	}
 }
 
 func BenchmarkPolygon(b *testing.B) {
 	size := 16
-	nodes := make([]osm.Node, size)
+	coords := make([]osm.Coord, size)
 	for i := 1; i < size; i++ {
-		nodes[i] = osm.Node{Lat: 1, Long: float64(i)}
+		coords[i] = osm.Coord{Y: 1, X: float64(i)}
 	}
-	nodes[0] = osm.Node{Lat: 0, Long: 0}
-	nodes[len(nodes)-1] = osm.Node{Lat: 0, Long: 0}
+	coords[0] = osm.Coord{Y: 0, X: 0}
+	coords[len(coords)-1] = osm.Coord{Y: 0, X: 0}
 	g := geos.NewGeos()
 	g.SetHandleSrid(4326)
 	defer g.Finish()
 
 	for i := 0; i < b.N; i++ {
-		geom, err := Polygon(g, nodes)
+		geom, err := Polygon(g, coords)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -162,67 +230,67 @@ func BenchmarkPolygon(b *testing.B) {
 
 func BenchmarkPolygonNoGeos(b *testing.B) {
 	size := 16
-	nodes := make([]osm.Node, size)
+	coords := make([]osm.Coord, size)
 	for i := 1; i < size; i++ {
-		nodes[i] = osm.Node{Lat: 1, Long: float64(i)}
+		coords[i] = osm.Coord{Y: 1, X: float64(i)}
 	}
-	nodes[0] = osm.Node{Lat: 0, Long: 0}
-	nodes[len(nodes)-1] = osm.Node{Lat: 0, Long: 0}
+	coords[0] = osm.Coord{Y: 0, X: 0}
+	coords[len(coords)-1] = osm.Coord{Y: 0, X: 0}
 
 	for i := 0; i < b.N; i++ {
-		NodesAsEWKBPolygon(nodes, 4326)
+		CoordsAsEWKBPolygon(coords, 4326)
 	}
 }
 
-func TestUnduplicateNodes(t *testing.T) {
-	var nodes []osm.Node
+func TestUnduplicateCoords(t *testing.T) {
+	var coords []osm.Coord
 
-	nodes = []osm.Node{
-		{Lat: 0, Long: 0},
+	coords = []osm.Coord{
+		{Y: 0, X: 0},
 	}
-	if res := unduplicateNodes(nodes); len(res) != 1 {
+	if res := unduplicateCoords(coords); len(res) != 1 {
 		t.Fatal(res)
 	}
-	nodes = []osm.Node{
-		{Lat: 47.0, Long: 80.0},
-		{Lat: 47.0, Long: 80.0},
+	coords = []osm.Coord{
+		{Y: 47.0, X: 80.0},
+		{Y: 47.0, X: 80.0},
 	}
-	if res := unduplicateNodes(nodes); len(res) != 1 {
-		t.Fatal(res)
-	}
-
-	nodes = []osm.Node{
-		{Lat: 0, Long: -10},
-		{Lat: 0, Long: -10},
-		{Lat: 0, Long: -10},
-		{Lat: 10, Long: 10},
-		{Lat: 10, Long: 10},
-		{Lat: 10, Long: 10},
-	}
-	if res := unduplicateNodes(nodes); len(res) != 2 {
+	if res := unduplicateCoords(coords); len(res) != 1 {
 		t.Fatal(res)
 	}
 
-	nodes = []osm.Node{
-		{Lat: 10, Long: 10},
-		{Lat: 0, Long: 10},
-		{Lat: 10, Long: 10},
-		{Lat: 10, Long: 10},
-		{Lat: 0, Long: 10},
-		{Lat: 0, Long: 10},
+	coords = []osm.Coord{
+		{Y: 0, X: -10},
+		{Y: 0, X: -10},
+		{Y: 0, X: -10},
+		{Y: 10, X: 10},
+		{Y: 10, X: 10},
+		{Y: 10, X: 10},
 	}
-	if res := unduplicateNodes(nodes); len(res) != 4 {
+	if res := unduplicateCoords(coords); len(res) != 2 {
 		t.Fatal(res)
 	}
 
-	nodes = []osm.Node{
-		{Lat: 0, Long: 0},
-		{Lat: 0, Long: -10},
-		{Lat: 10, Long: -10},
-		{Lat: 10, Long: 0},
-		{Lat: 0, Long: 0},
+	coords = []osm.Coord{
+		{Y: 10, X: 10},
+		{Y: 0, X: 10},
+		{Y: 10, X: 10},
+		{Y: 10, X: 10},
+		{Y: 0, X: 10},
+		{Y: 0, X: 10},
 	}
-	if res := unduplicateNodes(nodes); len(res) != 5 {
+	if res := unduplicateCoords(coords); len(res) != 4 {
+		t.Fatal(res)
+	}
+
+	coords = []osm.Coord{
+		{Y: 0, X: 0},
+		{Y: 0, X: -10},
+		{Y: 10, X: -10},
+		{Y: 10, X: 0},
+		{Y: 0, X: 0},
+	}
+	if res := unduplicateCoords(coords); len(res) != 5 {
 		t.Fatal(res)
 	}
 

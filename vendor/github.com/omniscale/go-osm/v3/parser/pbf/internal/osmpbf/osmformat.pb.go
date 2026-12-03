@@ -2079,7 +2079,7 @@ const file_parser_pbf_internal_osmpbf_osmformat_proto_rawDesc = "" +
 	"MemberType\x12\b\n" +
 	"\x04NODE\x10\x00\x12\a\n" +
 	"\x03WAY\x10\x01\x12\f\n" +
-	"\bRELATION\x10\x02B;Z9github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf"
+	"\bRELATION\x10\x02B;Z9github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf"
 
 var file_parser_pbf_internal_osmpbf_osmformat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_parser_pbf_internal_osmpbf_osmformat_proto_msgTypes = make([]protoimpl.MessageInfo, 12)

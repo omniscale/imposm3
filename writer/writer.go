@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"sync"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/expire"
@@ -89,7 +89,7 @@ func (writer *OsmElemWriter) Wait() error {
 	return context.Cause(writer.ctx)
 }
 
-func (writer *OsmElemWriter) NodesToSrid(nodes []osm.Node) {
+func (writer *OsmElemWriter) CoordsToSrid(coords []osm.Coord) {
 	if writer.srid == 4326 {
 		return
 	}
@@ -97,8 +97,8 @@ func (writer *OsmElemWriter) NodesToSrid(nodes []osm.Node) {
 		panic("invalid srid. only 4326 and 3857 are supported")
 	}
 
-	for i, nd := range nodes {
-		nodes[i].Long, nodes[i].Lat = proj.WgsToMerc(nd.Long, nd.Lat)
+	for i, nd := range coords {
+		coords[i].X, coords[i].Y = proj.WgsToMerc(nd.X, nd.Y)
 	}
 }
 
@@ -109,7 +109,7 @@ func (writer *OsmElemWriter) NodeToSrid(node *osm.Node) {
 	if writer.srid != 3857 {
 		panic("invalid srid. only 4326 and 3857 are supported")
 	}
-	node.Long, node.Lat = proj.WgsToMerc(node.Long, node.Lat)
+	node.X, node.Y = proj.WgsToMerc(node.X, node.Y)
 }
 
 // Clip returns the input when fully contained. Only newly allocated parts

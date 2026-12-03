@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/proj"
 )
 
@@ -74,11 +74,14 @@ func (tl *TileList) Expire(long, lat float64) {
 	tl.addCoord(long, lat)
 }
 
-func (tl *TileList) ExpireNodes(nodes []osm.Node, closed bool) {
-	if len(nodes) == 0 {
+func (tl *TileList) ExpireCoords(coords []osm.Coord, closed bool) {
+	if len(coords) == 0 {
 		return
 	}
-	box := nodesBbox(nodes)
+	box := coordsBbox(coords)
+	if box.minx > box.maxx {
+		return
+	}
 
 	for zoom := tl.maxZoom; zoom > 0; zoom-- {
 		numTiles := numBboxTiles(box, zoom)
@@ -89,7 +92,7 @@ func (tl *TileList) ExpireNodes(nodes []osm.Node, closed bool) {
 			}
 		} else {
 			if numTiles < 500 {
-				tl.expireLine(nodes, zoom)
+				tl.expireLine(coords, zoom)
 				return
 			}
 		}
@@ -97,7 +100,7 @@ func (tl *TileList) ExpireNodes(nodes []osm.Node, closed bool) {
 }
 
 // expire a single point. Point is padded by 0.2 tiles to expire nearby tiles
-// for nodes at a tile border.
+// for coords at a tile border.
 func (tl *TileList) addCoord(long, lat float64) {
 	// fraction of a tile that is added as a padding around a single node
 	const tilePadding = 0.2
@@ -115,21 +118,21 @@ func (tl *TileList) addCoord(long, lat float64) {
 }
 
 // expireLine expires all tiles that are intersected by the line segments
-// between the nodes
-func (tl *TileList) expireLine(nodes []osm.Node, zoom int) {
-	if len(nodes) == 1 {
-		tl.addCoord(nodes[0].Long, nodes[0].Lat)
+// between the coords
+func (tl *TileList) expireLine(coords []osm.Coord, zoom int) {
+	if len(coords) == 1 {
+		tl.addCoord(coords[0].X, coords[0].Y)
 		return
 	}
 	tl.mu.Lock()
 	defer tl.mu.Unlock()
-	for i := 0; i < len(nodes)-1; i++ {
-		// skip empty nodes (missing from cache)
-		if (nodes[i].Long == 0 && nodes[i].Lat == 0) || (nodes[i+1].Long == 0 && nodes[i+1].Lat == 0) {
+	for i := 0; i < len(coords)-1; i++ {
+		// skip empty coords (missing from cache)
+		if math.IsNaN(coords[i].X) || math.IsNaN(coords[i+1].X) {
 			continue
 		}
-		x1, y1 := tileCoord(nodes[i].Long, nodes[i].Lat, zoom)
-		x2, y2 := tileCoord(nodes[i+1].Long, nodes[i+1].Lat, zoom)
+		x1, y1 := tileCoord(coords[i].X, coords[i].Y, zoom)
+		x2, y2 := tileCoord(coords[i+1].X, coords[i+1].Y, zoom)
 		if x1 < 0 || x2 < 0 {
 			return
 		}
@@ -219,25 +222,21 @@ type bbox struct {
 	minx, miny, maxx, maxy float64
 }
 
-func nodesBbox(nodes []osm.Node) bbox {
+func coordsBbox(coords []osm.Coord) bbox {
 	b := bbox{math.MaxFloat64, math.MaxFloat64, -math.MaxFloat64, -math.MaxFloat64}
 
-	for _, nd := range nodes {
-		if nd.Lat == 0 && nd.Long == 0 {
-			continue
+	for _, coord := range coords {
+		if b.maxx < coord.X {
+			b.maxx = coord.X
 		}
-
-		if b.maxx < nd.Long {
-			b.maxx = nd.Long
+		if b.maxy < coord.Y {
+			b.maxy = coord.Y
 		}
-		if b.maxy < nd.Lat {
-			b.maxy = nd.Lat
+		if b.minx > coord.X {
+			b.minx = coord.X
 		}
-		if b.minx > nd.Long {
-			b.minx = nd.Long
-		}
-		if b.miny > nd.Lat {
-			b.miny = nd.Lat
+		if b.miny > coord.Y {
+			b.miny = coord.Y
 		}
 	}
 	return b

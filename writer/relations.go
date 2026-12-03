@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/element"
@@ -112,7 +112,7 @@ func (rw *RelationWriter) writeRelation(geos *geosp.Geos, r *osm.Relation) error
 			}
 			return err
 		}
-		rw.NodesToSrid(m.Way.Nodes)
+		rw.CoordsToSrid(m.Way.Coords)
 		r.Members[i].Element = &m.Way.Element
 	}
 
@@ -156,7 +156,7 @@ func (rw *RelationWriter) writeRelation(geos *geosp.Geos, r *osm.Relation) error
 	if inserted && rw.expireor != nil {
 		for _, m := range allMembers {
 			if m.Way != nil {
-				expire.ExpireProjectedNodes(rw.expireor, m.Way.Nodes, rw.srid, true)
+				expire.ExpireProjectedCoords(rw.expireor, m.Way.Coords, rw.srid, true)
 			}
 		}
 	}
@@ -255,7 +255,7 @@ func handleRelationMembers(rw *RelationWriter, r *osm.Relation, geos *geosp.Geos
 		if m.Node != nil {
 			g, err = geomp.Point(geos, *m.Node)
 		} else if m.Way != nil {
-			g, err = geomp.LineString(geos, m.Way.Nodes)
+			g, err = geomp.LineString(geos, m.Way.Coords)
 		}
 
 		if err != nil {

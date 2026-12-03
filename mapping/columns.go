@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/log"
 
 	"github.com/omniscale/imposm3/geom"

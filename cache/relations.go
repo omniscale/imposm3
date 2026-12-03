@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/jmhodges/levigo"
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 )
 

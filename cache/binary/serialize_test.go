@@ -3,7 +3,7 @@ package binary
 import (
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 func compareRefs(a []int64, b []int64) bool {

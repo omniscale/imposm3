@@ -1,7 +1,7 @@
 syntax = "proto2";
 
 package osmpbf;
-option go_package = "github.com/omniscale/go-osm/v2/parser/pbf/internal/osmpbf";
+option go_package = "github.com/omniscale/go-osm/v3/parser/pbf/internal/osmpbf";
 
 //
 //  STORAGE LAYER: Storing primitives.

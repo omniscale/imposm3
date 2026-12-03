@@ -3,108 +3,112 @@ package expire
 import (
 	"bufio"
 	"bytes"
+	"math"
 	"regexp"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
-func TestTileList_ExpireNodesAdaptive(t *testing.T) {
+func TestTileList_ExpireCoordsAdaptive(t *testing.T) {
 	for _, test := range []struct {
-		nodes         []osm.Node
+		coords        []osm.Coord
 		expectedNum   int
 		expectedLevel int
 		closed        bool
 	}{
 		// point
-		{[]osm.Node{{Long: 8.30, Lat: 53.26}}, 1, 14, false},
+		{[]osm.Coord{{X: 8.30, Y: 53.26}}, 1, 14, false},
 
 		// point + paddings
-		{[]osm.Node{{Long: 0, Lat: 0}}, 4, 14, false},
-		{[]osm.Node{{Long: 0.01, Lat: 0}}, 2, 14, false},
-		{[]osm.Node{{Long: 0, Lat: 0.01}}, 2, 14, false},
-		{[]osm.Node{{Long: 0.01, Lat: 0.01}}, 1, 14, false},
+		{[]osm.Coord{{X: 0, Y: 0}}, 4, 14, false},
+		{[]osm.Coord{{X: 0.01, Y: 0}}, 2, 14, false},
+		{[]osm.Coord{{X: 0, Y: 0.01}}, 2, 14, false},
+		{[]osm.Coord{{X: 0.01, Y: 0.01}}, 1, 14, false},
 
 		// line
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.30},
+		{[]osm.Coord{{}, {X: 0.01}}, 1, 14, false},
+		{[]osm.Coord{{}, {X: math.NaN(), Y: math.NaN()}, {X: 0.01}}, 0, 0, false},
+		{[]osm.Coord{{X: math.NaN(), Y: math.NaN()}}, 0, 0, true},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.30},
 		}, 5, 14, false},
 		// same line, but split into multiple segments
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.27},
-			{Long: 8.30, Lat: 53.29},
-			{Long: 8.30, Lat: 53.30},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.27},
+			{X: 8.30, Y: 53.29},
+			{X: 8.30, Y: 53.30},
 		}, 5, 14, false},
 
 		// L-shape
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.30},
-			{Long: 8.35, Lat: 53.30},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.30},
+			{X: 8.35, Y: 53.30},
 		}, 8, 14, false},
 
 		//  line (triangle)
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.30},
-			{Long: 8.35, Lat: 53.30},
-			{Long: 8.30, Lat: 53.25},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.30},
+			{X: 8.35, Y: 53.30},
+			{X: 8.30, Y: 53.25},
 		}, 11, 14, false},
 		// same line but closed/polygon (triangle), whole bbox (4x5 tiles) is expired
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.30},
-			{Long: 8.35, Lat: 53.30},
-			{Long: 8.30, Lat: 53.25},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.30},
+			{X: 8.35, Y: 53.30},
+			{X: 8.30, Y: 53.25},
 		}, 20, 14, true},
 
 		// large triangle, moved zoom level up
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.90},
-			{Long: 8.85, Lat: 53.90},
-			{Long: 8.30, Lat: 53.25},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.90},
+			{X: 8.85, Y: 53.90},
+			{X: 8.30, Y: 53.25},
 		}, 28, 11, true},
 		// same large triangle but as line, moved just one zoom level up to be
 		// able to follow the outline more precise
-		{[]osm.Node{
-			{Long: 8.30, Lat: 53.25},
-			{Long: 8.30, Lat: 53.90},
-			{Long: 8.85, Lat: 53.90},
-			{Long: 8.30, Lat: 53.25},
+		{[]osm.Coord{
+			{X: 8.30, Y: 53.25},
+			{X: 8.30, Y: 53.90},
+			{X: 8.85, Y: 53.90},
+			{X: 8.30, Y: 53.25},
 		}, 63, 13, false},
 		// long line, accross world
-		{[]osm.Node{
-			{Long: -170, Lat: -80},
-			{Long: 170, Lat: 80},
+		{[]osm.Coord{
+			{X: -170, Y: -80},
+			{X: 170, Y: 80},
 		}, 17, 4, false},
 		// large polygon, accross world
-		{[]osm.Node{
-			{Long: -160, Lat: -70},
-			{Long: 160, Lat: -70},
-			{Long: 160, Lat: 70},
-			{Long: -160, Lat: 70},
+		{[]osm.Coord{
+			{X: -160, Y: -70},
+			{X: 160, Y: -70},
+			{X: 160, Y: 70},
+			{X: -160, Y: 70},
 		}, 48, 3, true},
 
-		// expire tiles use Webmercator, ignore nodes at the poles
-		{[]osm.Node{
-			{Long: 0, Lat: 90},
-			{Long: 0, Lat: 89},
+		// expire tiles use Webmercator, ignore coords at the poles
+		{[]osm.Coord{
+			{X: 0, Y: 90},
+			{X: 0, Y: 89},
 		}, 0, 0, true},
-		{[]osm.Node{
-			{Long: 0, Lat: -90},
-			{Long: 0, Lat: -89},
+		{[]osm.Coord{
+			{X: 0, Y: -90},
+			{X: 0, Y: -89},
 		}, 0, 0, true},
-		{[]osm.Node{
-			{Long: -170, Lat: 89},
-			{Long: 170, Lat: 70},
+		{[]osm.Coord{
+			{X: -170, Y: 89},
+			{X: 170, Y: 70},
 		}, 0, 0, true},
 	} {
 		t.Run("", func(t *testing.T) {
 			tl := NewTileList(14, "")
-			tl.ExpireNodes(test.nodes, test.closed)
+			tl.ExpireCoords(test.coords, test.closed)
 			for z := 0; z <= tl.maxZoom; z++ {
 				expected := 0
 				if z == test.expectedLevel {

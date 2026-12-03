@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/jmhodges/levigo"
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 )
 
@@ -205,21 +205,21 @@ func (c *DeltaCoordsCache) DeleteCoord(id int64) error {
 	return nil
 }
 
+// FillWay resolves coordinates in ref order. On error Coords holds the resolved prefix.
 func (c *DeltaCoordsCache) FillWay(way *osm.Way) error {
 	if way == nil {
 		return nil
 	}
-	way.Nodes = make([]osm.Node, len(way.Refs))
+	way.Coords = make([]osm.Coord, 0, len(way.Refs))
 
 	var err error
 	var bunch *coordsBunch
 	var bunchID, lastBunchID int64
-	lastBunchID = -1
 
-	for i, id := range way.Refs {
+	for _, id := range way.Refs {
 		bunchID = c.getBunchID(id)
 		// re-use bunches
-		if bunchID != lastBunchID {
+		if bunch == nil || bunchID != lastBunchID {
 			if bunch != nil {
 				bunch.Unlock()
 			}
@@ -230,11 +230,12 @@ func (c *DeltaCoordsCache) FillWay(way *osm.Way) error {
 		}
 		lastBunchID = bunchID
 
-		way.Nodes[i], err = bunch.lookupCoord(id)
+		node, err := bunch.lookupCoord(id)
 		if err != nil {
 			bunch.Unlock()
 			return err
 		}
+		way.Coords = append(way.Coords, node.Coord)
 	}
 	if bunch != nil {
 		bunch.Unlock()

@@ -3,7 +3,7 @@ package proj
 import (
 	"math"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 )
 
 const pole = 6378137 * math.Pi // 20037508.342789244
@@ -22,10 +22,10 @@ func MercToWgs(x, y float64) (long, lat float64) {
 
 func NodesToMerc(nodes []osm.Node) {
 	for i, nd := range nodes {
-		nodes[i].Long, nodes[i].Lat = WgsToMerc(nd.Long, nd.Lat)
+		nodes[i].X, nodes[i].Y = WgsToMerc(nd.X, nd.Y)
 	}
 }
 
 func NodeToMerc(node *osm.Node) {
-	node.Long, node.Lat = WgsToMerc(node.Long, node.Lat)
+	node.X, node.Y = WgsToMerc(node.X, node.Y)
 }

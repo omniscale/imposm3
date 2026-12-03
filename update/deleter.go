@@ -1,7 +1,9 @@
 package update
 
 import (
-	osm "github.com/omniscale/go-osm/v2"
+	"math"
+
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/element"
@@ -24,7 +26,7 @@ type Deleter struct {
 	// Cache deleted nodes with lat/long and ways with refs, to be able to
 	// calculate expire tiles when nodes/ways are removed before the depending
 	// ways/relations.
-	deletedNodes map[int64]osm.Node
+	deletedNodes map[int64]osm.Coord
 	deletedWays  map[int64][]int64
 
 	// Cache deleted elements to avoid processing them multiple times.
@@ -50,7 +52,7 @@ func NewDeleter(db database.Deleter, osmCache *cache.OSMCache, diffCache *cache.
 		tmRelation:       tmRelation,
 		tmRelationMember: tmRelationMember,
 		singleIDSpace:    singleIDSpace,
-		deletedNodes:     make(map[int64]osm.Node),
+		deletedNodes:     make(map[int64]osm.Coord),
 		deletedRelations: make(map[int64]struct{}),
 		deletedWays:      make(map[int64][]int64),
 		deletedMembers:   make(map[int64]struct{}),
@@ -150,7 +152,7 @@ func (d *Deleter) deleteRelation(id int64, deleteRefs bool, deleteMembers bool) 
 			} else if err != nil {
 				return err
 			}
-			expire.ExpireProjectedNodes(d.expireor, m.Way.Nodes, 4326, deletedPolygon)
+			expire.ExpireProjectedCoords(d.expireor, m.Way.Coords, 4326, deletedPolygon)
 		}
 	}
 	return nil
@@ -201,7 +203,7 @@ func (d *Deleter) deleteWay(id int64, deleteRefs bool) error {
 			return err
 		}
 
-		expire.ExpireProjectedNodes(d.expireor, elem.Nodes, 4326, deletedPolygon)
+		expire.ExpireProjectedCoords(d.expireor, elem.Coords, 4326, deletedPolygon)
 	}
 	return nil
 }
@@ -212,7 +214,7 @@ func (d *Deleter) deleteNode(id int64) error {
 		if err == cache.ErrNotFound {
 			if elem, err := d.osmCache.Coords.GetCoord(id); err == nil {
 				// Cache from Coords for fillWayFromDeleted.
-				d.deletedNodes[id] = *elem
+				d.deletedNodes[id] = elem.Coord
 			} else if err != cache.ErrNotFound {
 				return err
 			}
@@ -222,7 +224,7 @@ func (d *Deleter) deleteNode(id int64) error {
 	}
 
 	// Cache for fillWayFromDeleted.
-	d.deletedNodes[id] = *elem
+	d.deletedNodes[id] = elem.Coord
 
 	if elem.Tags == nil {
 		return nil
@@ -237,7 +239,7 @@ func (d *Deleter) deleteNode(id int64) error {
 	}
 
 	if deleted && d.expireor != nil {
-		d.expireor.Expire(elem.Long, elem.Lat)
+		d.expireor.Expire(elem.X, elem.Y)
 	}
 	return nil
 }
@@ -331,12 +333,13 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 }
 
 func (d *Deleter) fillWayFromDeleted(w *osm.Way) {
-	for i := range w.Nodes {
-		if w.Nodes[i].ID == 0 {
-			if nd, ok := d.deletedNodes[w.Refs[i]]; ok {
-				w.Nodes[i] = nd
-			}
+	for _, id := range w.Refs[len(w.Coords):] {
+		coord, ok := d.deletedNodes[id]
+		if !ok {
+			// Leave a gap for tile expiry. (0, 0) is a valid coordinate.
+			coord = osm.Coord{X: math.NaN(), Y: math.NaN()}
 		}
+		w.Coords = append(w.Coords, coord)
 	}
 }
 

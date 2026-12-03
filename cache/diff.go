@@ -13,7 +13,7 @@ import (
 
 	"github.com/jmhodges/levigo"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
 )
@@ -480,19 +480,15 @@ func (index *bunchRefCache) Delete(id int64) error {
 }
 
 func (index *CoordsRefIndex) AddFromWay(way *osm.Way) error {
-	ids := make([]int64, len(way.Nodes))
-	for i, node := range way.Nodes {
-		ids[i] = node.ID
-	}
-	return index.addRefs(ids, way.ID)
+	return index.addRefs(slices.Clone(way.Refs), way.ID)
 }
 
 func (index *CoordsRefIndex) DeleteFromWay(way *osm.Way) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
-	for _, node := range way.Nodes {
-		if err := index.DeleteRef(node.ID, way.ID); err != nil {
+	for _, id := range way.Refs {
+		if err := index.DeleteRef(id, way.ID); err != nil {
 			return err
 		}
 	}

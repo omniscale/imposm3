@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	osm "github.com/omniscale/go-osm/v2"
+	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/geom/geos"
 )
 
@@ -22,8 +22,7 @@ func makeWay(id int64, tags osm.Tags, coords []coord) osm.Way {
 	way.Tags = tags
 	for _, coord := range coords {
 		way.Refs = append(way.Refs, coord.id)
-		way.Nodes = append(way.Nodes,
-			osm.Node{Element: osm.Element{ID: coord.id}, Long: coord.long, Lat: coord.lat})
+		way.Coords = append(way.Coords, osm.Coord{X: coord.long, Y: coord.lat})
 	}
 	return way
 }
