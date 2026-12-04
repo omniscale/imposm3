@@ -225,8 +225,9 @@ func TestWriteDiff(t *testing.T) {
 	defer cache.Close()
 	cache.SetLinearImport(true)
 
+	// Bunch zero spans both signs and grows past the 64-entry buffer class.
 	for w := range 5 {
-		for n := range 200 {
+		for n := -63; n < 200; n++ {
 			if err := cache.addRefs([]int64{int64(n)}, int64(w)); err != nil {
 				t.Fatal(err)
 			}
@@ -237,10 +238,51 @@ func TestWriteDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for n := range 200 {
+	for n := -63; n < 200; n++ {
 		refs := cache.mustGetRefs(t, int64(n))
 		if len(refs) != 5 {
 			t.Fatal(refs)
+		}
+	}
+}
+
+func TestLinearImportMergeAcrossBunches(t *testing.T) {
+	index, err := newCoordsRefIndex(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer index.Close()
+	if err := index.SetLinearImport(true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Flush differently sized bunches, then insert and merge IDs into each.
+	ways := [][]int64{
+		{5, 3, 1, 65, 129, 131, 133},
+		{3, 65, 131},
+		{130, 65, 3, 2, 3},
+		{132, 66, 2},
+	}
+	for i, nodes := range ways {
+		if i == 2 {
+			if err := index.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := index.addRefs(nodes, int64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := index.SetLinearImport(false); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64][]int64{
+		1: {1}, 2: {3, 4}, 3: {1, 2, 3}, 5: {1},
+		65: {1, 2, 3}, 66: {4},
+		129: {1}, 130: {3}, 131: {1, 2}, 132: {4}, 133: {1},
+	} {
+		if got := index.mustGetRefs(t, id); !slices.Equal(got, want) {
+			t.Fatalf("node %d: got way refs %v, want %v", id, got, want)
 		}
 	}
 }
@@ -344,38 +386,39 @@ func TestMergeIDRefs(t *testing.T) {
 
 func TestIDRefBunches(t *testing.T) {
 	bunches := make(idRefBunches)
-	bunches.add(1, 100, 999)
+	var buffers bunchBuffers
+	bunches.add(1, 100, 999, &buffers)
 
 	if r := bunches[1].idRefs[0]; r.ID != 100 || r.Refs[0] != 999 {
 		t.Fatal(bunches)
 	}
 
 	// before
-	bunches.add(1, 99, 888)
+	bunches.add(1, 99, 888, &buffers)
 	if r := bunches[1].idRefs[0]; r.ID != 99 || r.Refs[0] != 888 {
 		t.Fatal(bunches)
 	}
 
 	// after
-	bunches.add(1, 102, 777)
+	bunches.add(1, 102, 777, &buffers)
 	if r := bunches[1].idRefs[2]; r.ID != 102 || r.Refs[0] != 777 {
 		t.Fatal(bunches)
 	}
 
 	// in between
-	bunches.add(1, 101, 666)
+	bunches.add(1, 101, 666, &buffers)
 	if r := bunches[1].idRefs[2]; r.ID != 101 || r.Refs[0] != 666 {
 		t.Fatal(bunches)
 	}
 
 	// same id
-	bunches.add(1, 100, 998)
+	bunches.add(1, 100, 998, &buffers)
 	if r := bunches[1].idRefs[1]; r.ID != 100 || r.Refs[0] != 998 || r.Refs[1] != 999 {
 		t.Fatal(bunches)
 	}
 
 	// duplicate with same id and same ref
-	bunches.add(1, 100, 998)
+	bunches.add(1, 100, 998, &buffers)
 	if r := bunches[1].idRefs[1]; r.ID != 100 || r.Refs[0] != 998 || r.Refs[1] != 999 {
 		t.Fatal(bunches)
 	}

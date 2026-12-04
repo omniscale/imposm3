@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -171,20 +172,11 @@ type idRefBunch struct {
 // idRefBunches can hold multiple idRefBunch
 type idRefBunches map[int64]idRefBunch
 
-func (bunches *idRefBunches) add(bunchID, id, ref int64) {
-	idRefs := bunches.getCreate(bunchID, id)
-	idRefs.Add(ref)
-}
-
-func (bunches *idRefBunches) getCreate(bunchID, id int64) *element.IDRefs {
-	bunch, ok := (*bunches)[bunchID]
-	if !ok {
-		bunch = idRefBunch{id: bunchID}
-	}
-	result := bunch.getCreate(id)
-
-	(*bunches)[bunchID] = bunch
-	return result
+func (bunches idRefBunches) add(bunchID, id, ref int64, buffers *bunchBuffers) {
+	bunch := bunches[bunchID]
+	bunch.id = bunchID
+	bunch.getCreate(id, buffers).Add(ref)
+	bunches[bunchID] = bunch
 }
 
 func (bunch *idRefBunch) get(id int64) *element.IDRefs {
@@ -199,27 +191,48 @@ func (bunch *idRefBunch) get(id int64) *element.IDRefs {
 	return result
 }
 
-func (bunch *idRefBunch) getCreate(id int64) *element.IDRefs {
-	var result *element.IDRefs
-
+func (bunch *idRefBunch) getCreate(id int64, buffers *bunchBuffers) *element.IDRefs {
 	i := sort.Search(len(bunch.idRefs), func(i int) bool {
 		return bunch.idRefs[i].ID >= id
 	})
-	if i < len(bunch.idRefs) && bunch.idRefs[i].ID >= id {
-		if bunch.idRefs[i].ID == id {
-			result = &bunch.idRefs[i]
-		} else {
-			bunch.idRefs = append(bunch.idRefs, element.IDRefs{})
-			copy(bunch.idRefs[i+1:], bunch.idRefs[i:])
-			bunch.idRefs[i] = element.IDRefs{ID: id}
-			result = &bunch.idRefs[i]
-		}
-	} else {
-		bunch.idRefs = append(bunch.idRefs, element.IDRefs{ID: id})
-		result = &bunch.idRefs[len(bunch.idRefs)-1]
+	if i < len(bunch.idRefs) && bunch.idRefs[i].ID == id {
+		return &bunch.idRefs[i]
+	}
+	if buffers != nil && len(bunch.idRefs) == cap(bunch.idRefs) {
+		bunch.idRefs = buffers.grow(bunch.idRefs)
+	}
+	bunch.idRefs = append(bunch.idRefs, element.IDRefs{})
+	copy(bunch.idRefs[i+1:], bunch.idRefs[i:])
+	bunch.idRefs[i] = element.IDRefs{ID: id}
+	return &bunch.idRefs[i]
+}
+
+// Each dispatcher recycles full slices replaced as its bunches grow.
+// Class i has capacity 1<<i, up to 64 IDs per ordinary bunch.
+type bunchBuffers [7][][]element.IDRefs
+
+func (buffers *bunchBuffers) grow(full []element.IDRefs) []element.IDRefs {
+	const maxFreePerClass = 256
+	class := bits.Len(uint(cap(full)))
+	if class >= len(buffers) {
+		return slices.Grow(full, 1)
 	}
 
-	return result
+	var next []element.IDRefs
+	free := buffers[class]
+	if n := len(free); n > 0 {
+		next = free[n-1][:len(full)]
+		free[n-1] = nil
+		buffers[class] = free[:n-1]
+	} else {
+		next = make([]element.IDRefs, len(full), 1<<class)
+	}
+	copy(next, full)
+	if class > 0 && len(buffers[class-1]) < maxFreePerClass {
+		clear(full)
+		buffers[class-1] = append(buffers[class-1], full[:0])
+	}
+	return next
 }
 
 var idRefBunchesPool chan idRefBunches
@@ -396,7 +409,7 @@ func (index *bunchRefCache) addBunchRefs(bunch *idRefBunch, ids []int64, ref int
 	}
 	changed := false
 	for _, id := range ids {
-		entry := bunch.getCreate(id)
+		entry := bunch.getCreate(id, nil)
 		before := len(entry.Refs)
 		entry.Add(ref)
 		if len(entry.Refs) != before {
@@ -555,12 +568,18 @@ func (index *bunchRefCache) SetLinearImport(val bool) error {
 	return nil
 }
 
+type refWriterScratch struct {
+	decoded []element.IDRefs
+	merged  []element.IDRefs
+}
+
 func (index *bunchRefCache) writer() {
+	var scratch refWriterScratch
 	for buffer := range index.write {
 		if index.ctx.Err() != nil {
 			continue
 		}
-		if err := index.writeRefs(buffer); err != nil {
+		if err := index.writeRefs(buffer, &scratch); err != nil {
 			index.fail(err)
 			if index.onError != nil {
 				index.onError(err)
@@ -571,10 +590,11 @@ func (index *bunchRefCache) writer() {
 }
 
 func (index *bunchRefCache) dispatch() {
+	var buffers bunchBuffers
 	buffer := make(idRefBunches)
 	for batch := range index.addc {
 		for _, id := range batch.ids {
-			buffer.add(index.getBunchID(id), id, batch.ref)
+			buffer.add(index.getBunchID(id), id, batch.ref, &buffers)
 		}
 		if len(buffer) >= bufferSize {
 			index.write <- buffer
@@ -591,13 +611,13 @@ func (index *bunchRefCache) dispatch() {
 	index.waitAdd.Done()
 }
 
-func (index *bunchRefCache) writeRefs(idRefs idRefBunches) error {
+func (index *bunchRefCache) writeRefs(idRefs idRefBunches, scratch *refWriterScratch) error {
 	batch := levigo.NewWriteBatch()
 	defer batch.Close()
 
 	for _, bunchID := range slices.Sorted(maps.Keys(idRefs)) {
 		key := idToKeyBuf(bunchID)
-		data, err := index.loadMergeMarshal(key, idRefs[bunchID].idRefs)
+		data, err := index.loadMergeMarshal(key, idRefs[bunchID].idRefs, scratch)
 		if err != nil {
 			return err
 		}
@@ -656,31 +676,28 @@ NextIDRef:
 
 // loadMergeMarshal loads an existing bunch, merges the IDRefs and
 // marshals the result again.
-func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.IDRefs) ([]byte, error) {
+func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.IDRefs, scratch *refWriterScratch) ([]byte, error) {
 	data, err := index.get(keyBuf)
 	if err != nil {
 		return nil, err
 	}
 
-	var bunch []element.IDRefs
-
-	if data != nil {
-		bunch = idRefsPool.get()
-		defer idRefsPool.release(bunch)
-		bunch, err = binary.DecodeIDRefsBunch(data, bunch)
-		if err != nil {
-			return nil, index.storeError("decoding index", err)
-		}
+	if data == nil {
+		return binary.MarshalIDRefsBunch2(newBunch, bytePool.get()), nil
+	}
+	scratch.decoded, err = binary.DecodeIDRefsBunch(data, scratch.decoded)
+	if err != nil {
+		return nil, index.storeError("decoding index", err)
 	}
 
-	if bunch == nil {
-		bunch = newBunch
-	} else {
-		bunch = mergeBunch(bunch, newBunch)
-	}
-
-	data = bytePool.get()
-	data = binary.MarshalIDRefsBunch2(bunch, data)
+	// Merge moves entries and borrows Refs from newBunch. Keep the decoder's
+	// entries separate so each can reuse its own Refs for the next key.
+	maxEntries := len(scratch.decoded) + len(newBunch)
+	scratch.merged = slices.Grow(scratch.merged[:0], maxEntries)
+	bunch := append(scratch.merged, scratch.decoded...)
+	bunch = mergeBunch(bunch, newBunch)
+	data = binary.MarshalIDRefsBunch2(bunch, bytePool.get())
+	clear(scratch.merged[:maxEntries])
 	return data, nil
 }
 
