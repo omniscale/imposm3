@@ -2,7 +2,7 @@
 # ---------------------------------------------
 #
 # It compiles the local checkout and creates a .tar.gz with the
-# imposm binary and the GEOS and LevelDB shared libraries.
+# imposm binary and the GEOS, LevelDB, and Snappy shared libraries.
 #
 # The Linux amd64 release is built against Debian 12 system libraries.
 #
@@ -22,6 +22,7 @@ RUN apt-get update && \
     cmake \
     curl \
     git \
+    libsnappy-dev \
     patchelf && \
     rm -rf /var/lib/apt/lists/*
 
@@ -76,7 +77,13 @@ RUN mkdir -p build && \
     cp $PREFIX/lib/libgeos.so build/lib && \
     ln -s libgeos.so build/lib/libgeos.so.$GEOS_VERSION && \
     cp -R $PREFIX/lib/libleveldb.so* build/lib && \
-    patchelf --set-rpath '$ORIGIN' build/lib/libgeos_c.so
+    cp "$(c++ -print-file-name=libsnappy.so.1)" build/lib/libsnappy.so.1 && \
+    cp "geos-$GEOS_VERSION/COPYING" build/lib/geos.COPYING && \
+    cp "leveldb-$LEVELDB_VERSION/LICENSE" build/lib/leveldb.LICENSE && \
+    cp /usr/share/doc/libsnappy-dev/copyright build/lib/snappy.COPYING && \
+    patchelf --set-rpath '$ORIGIN' build/lib/libgeos_c.so && \
+    patchelf --set-rpath '$ORIGIN' "$(readlink -f build/lib/libleveldb.so)" && \
+    patchelf --print-needed build/lib/libleveldb.so | grep -Fx libsnappy.so.1
 
 
 CMD bash -c 'cd /imposm && VERSION=$(./build/imposm version)-linux-x86-64 && mv build imposm-$VERSION && tar zcvf dist/imposm-$VERSION.tar.gz imposm-$VERSION'

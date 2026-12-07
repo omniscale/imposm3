@@ -44,7 +44,7 @@ Features
   Limit imported geometries to polygons from GeoJSON, for city/state/country imports.
 
 - Easy deployment:
-  Single binary with only runtime dependencies to common libs (GEOS and LevelDB).
+  The Linux release includes the Imposm binary and its GEOS, LevelDB, and Snappy libraries.
 
 - Automatic OSM updates:
   Includes background service (`imposm run`) that automatically downloads and imports the latest OSM changes.
@@ -123,6 +123,8 @@ See also `Dockerfile` for instructions on how to build standalone binary package
 
 For better performance you should use LevelDB >1.21. You can still build with support for 1.21 with ``go build -tags="ldbpre121"`` or ``LEVELDB_PRE_121=1 make build``.
 
+The Linux release bundles Snappy for optional cache compression (`-cache-snappy`). For source builds, link against a LevelDB library built with Snappy support. LevelDB builds without Snappy write uncompressed blocks even when compression is requested and cannot read Snappy-compressed blocks.
+
 
 Usage
 -----
@@ -193,7 +195,7 @@ Imposm is released as open source under the Apache License 2.0. See LICENSE.
 All dependencies included as source code are released under a BSD-ish license. See LICENSE.dep.
 
 All dependencies included in binary releases are released under a BSD-ish license except the GEOS package.
-The GEOS package is released as LGPL3 and is linked dynamically. See LICENSE.bin.
+The GEOS package is released as LGPL 2.1 and is linked dynamically. See LICENSE.bin.
 
 
 ### Test ###

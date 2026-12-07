@@ -12,6 +12,7 @@ import (
 )
 
 type Config struct {
+	CacheSnappy         bool            `json:"cache_snappy"`
 	CacheDir            string          `json:"cachedir"`
 	DiffDir             string          `json:"diffdir"`
 	Connection          string          `json:"connection"`
@@ -41,6 +42,7 @@ const defaultSchemaProduction = "public"
 const defaultSchemaBackup = "backup"
 
 type Base struct {
+	CacheSnappy         bool
 	Connection          string
 	CacheDir            string
 	DiffDir             string
@@ -61,7 +63,7 @@ type Base struct {
 	ForceDiffImport     bool
 }
 
-func (o *Base) updateFromConfig() error {
+func (o *Base) updateFromConfig(flags *flag.FlagSet) error {
 	conf := &Config{
 		CacheDir: defaultCacheDir,
 		Srid:     defaultSrid,
@@ -111,6 +113,9 @@ func (o *Base) updateFromConfig() error {
 	}
 	if o.LimitToCacheBuffer == 0.0 {
 		o.LimitToCacheBuffer = conf.LimitToCacheBuffer
+	}
+	if !isFlagActual(flags, "cache-snappy") {
+		o.CacheSnappy = conf.CacheSnappy
 	}
 	if o.CacheDir == defaultCacheDir {
 		o.CacheDir = conf.CacheDir
@@ -179,6 +184,7 @@ type Import struct {
 
 func addBaseFlags(opts *Base, flags *flag.FlagSet) {
 	flags.StringVar(&opts.Connection, "connection", "", "connection parameters")
+	flags.BoolVar(&opts.CacheSnappy, "cache-snappy", false, "compress newly written LevelDB cache blocks with Snappy")
 	flags.StringVar(&opts.CacheDir, "cachedir", defaultCacheDir, "cache directory")
 	flags.StringVar(&opts.DiffDir, "diffdir", "", "diff directory for last.state.txt")
 	flags.StringVar(&opts.MappingFile, "mapping", "", "mapping file")
@@ -234,7 +240,7 @@ func ParseImport(args []string) Import {
 	if err != nil {
 		log.Fatalf("[error] Parsing import options: %v", err)
 	}
-	err = opts.Base.updateFromConfig()
+	err = opts.Base.updateFromConfig(flags)
 	if err != nil {
 		log.Fatalf("[error] Reading configuration %s: %v", opts.Base.ConfigFile, err)
 	}
@@ -276,7 +282,7 @@ func ParseDiffImport(args []string) (Base, []string) {
 	if !isFlagActual(flags, "expiretiles-zoom") {
 		flags.Set("expiretiles-zoom", "0")
 	}
-	err = opts.updateFromConfig()
+	err = opts.updateFromConfig(flags)
 	if err != nil {
 		log.Fatalf("[error] Reading configuration %s: %v", opts.ConfigFile, err)
 	}
@@ -320,7 +326,7 @@ func ParseRunImport(args []string) Base {
 	if !isFlagActual(flags, "expiretiles-zoom") {
 		flags.Set("expiretiles-zoom", "0")
 	}
-	err = opts.updateFromConfig()
+	err = opts.updateFromConfig(flags)
 	if err != nil {
 		log.Fatalf("[error] Reading configuration %s: %v", opts.ConfigFile, err)
 	}

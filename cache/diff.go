@@ -20,6 +20,7 @@ import (
 )
 
 type DiffCache struct {
+	Snappy    bool // Compress newly written LevelDB blocks when the cache is opened.
 	Dir       string
 	Coords    *CoordsRefIndex    // Stores which ways a coord references
 	CoordsRel *CoordsRelRefIndex // Stores which relations a coord references
@@ -102,18 +103,19 @@ func (c *DiffCache) OpenExisting() error {
 }
 
 func (c *DiffCache) open(createIfMissing bool) error {
+	opts := openOptions{createIfMissing: createIfMissing, snappy: c.Snappy}
 	var err error
-	c.Coords, err = newCoordsRefIndex(filepath.Join(c.Dir, "coords_index"), createIfMissing)
+	c.Coords, err = newCoordsRefIndex(filepath.Join(c.Dir, "coords_index"), opts)
 	if err != nil {
 		c.Close()
 		return err
 	}
-	c.CoordsRel, err = newCoordsRelRefIndex(filepath.Join(c.Dir, "coords_rel_index"), createIfMissing)
+	c.CoordsRel, err = newCoordsRelRefIndex(filepath.Join(c.Dir, "coords_rel_index"), opts)
 	if err != nil {
 		c.Close()
 		return err
 	}
-	c.Ways, err = newWaysRefIndex(filepath.Join(c.Dir, "ways_index"), createIfMissing)
+	c.Ways, err = newWaysRefIndex(filepath.Join(c.Dir, "ways_index"), opts)
 	if err != nil {
 		c.Close()
 		return err
@@ -256,10 +258,10 @@ type bunchRefCache struct {
 	waitWrite    sync.WaitGroup
 }
 
-func newRefIndex(path string, opts *cacheOptions, createIfMissing bool) (*bunchRefCache, error) {
+func newRefIndex(path string, opts *cacheOptions, openOpts openOptions) (*bunchRefCache, error) {
 	index := bunchRefCache{}
 	index.options = opts
-	err := index.open(path, createIfMissing)
+	err := index.open(path, openOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -277,8 +279,8 @@ type WaysRefIndex struct {
 	*bunchRefCache
 }
 
-func newCoordsRefIndex(dir string, createIfMissing bool) (*CoordsRefIndex, error) {
-	cache, err := newRefIndex(dir, &globalCacheOptions.CoordsIndex, createIfMissing)
+func newCoordsRefIndex(dir string, openOpts openOptions) (*CoordsRefIndex, error) {
+	cache, err := newRefIndex(dir, &globalCacheOptions.CoordsIndex, openOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -286,16 +288,16 @@ func newCoordsRefIndex(dir string, createIfMissing bool) (*CoordsRefIndex, error
 	return &CoordsRefIndex{cache}, nil
 }
 
-func newCoordsRelRefIndex(dir string, createIfMissing bool) (*CoordsRelRefIndex, error) {
-	cache, err := newRefIndex(dir, &globalCacheOptions.CoordsIndex, createIfMissing)
+func newCoordsRelRefIndex(dir string, openOpts openOptions) (*CoordsRelRefIndex, error) {
+	cache, err := newRefIndex(dir, &globalCacheOptions.CoordsIndex, openOpts)
 	if err != nil {
 		return nil, err
 	}
 	return &CoordsRelRefIndex{cache}, nil
 }
 
-func newWaysRefIndex(dir string, createIfMissing bool) (*WaysRefIndex, error) {
-	cache, err := newRefIndex(dir, &globalCacheOptions.WaysIndex, createIfMissing)
+func newWaysRefIndex(dir string, openOpts openOptions) (*WaysRefIndex, error) {
+	cache, err := newRefIndex(dir, &globalCacheOptions.WaysIndex, openOpts)
 	if err != nil {
 		return nil, err
 	}

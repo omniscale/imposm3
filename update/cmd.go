@@ -74,6 +74,7 @@ func withUpdateCache(baseOpts config.Base, apply func(*cache.OSMCache) error) {
 		log.SetMinLevel(log.LInfo)
 	}
 	osmCache := cache.NewOSMCache(baseOpts.CacheDir)
+	osmCache.Snappy = baseOpts.CacheSnappy
 	if err := osmCache.OpenExisting(); err != nil {
 		// A damaged or locked cache can still contain the start of the batch.
 		if markerErr := checkInterruptedDiff(baseOpts.CacheDir); markerErr != nil {
@@ -106,6 +107,7 @@ func diffImportLoop(baseOpts config.Base, osmCache *cache.OSMCache, nextSeq <-ch
 	}
 
 	diffCache := cache.NewDiffCache(baseOpts.CacheDir)
+	diffCache.Snappy = baseOpts.CacheSnappy
 	if err := diffCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening diff cache")
 	}

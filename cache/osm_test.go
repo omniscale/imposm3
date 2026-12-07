@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
@@ -108,6 +109,79 @@ func TestUpdateLegacyCache(t *testing.T) {
 	}
 }
 
+func TestCacheSnappy(t *testing.T) {
+	key := []byte("record")
+	value := bytes.Repeat([]byte("compressible cache data"), 4096)
+	wo := levigo.NewWriteOptions()
+	defer wo.Close()
+	compressed := func(db *levigo.DB) bool {
+		t.Helper()
+		if err := db.Put(wo, key, value); err != nil {
+			t.Fatal(err)
+		}
+		db.CompactRange(levigo.Range{})
+		size := db.GetApproximateSizes([]levigo.Range{{Start: []byte("a"), Limit: []byte("z")}})[0]
+		if size == 0 {
+			t.Fatal("missing compacted table")
+		}
+		return size < uint64(len(value)/2)
+	}
+	// Source builds can link LevelDB without Snappy. Compare to a database
+	// explicitly requesting Snappy from the same native library.
+	opts := levigo.NewOptions()
+	opts.SetCreateIfMissing(true)
+	opts.SetCompression(levigo.SnappyCompression)
+	reference, err := levigo.Open(t.TempDir(), opts)
+	opts.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeSnappy := compressed(reference)
+	reference.Close()
+
+	for _, snappy := range []bool{false, true} {
+		dir := t.TempDir()
+		osmCache, diffCache := NewOSMCache(dir), NewDiffCache(dir)
+		stores := func() []*cache {
+			return []*cache{
+				&osmCache.Coords.cache, &osmCache.Nodes.cache, &osmCache.Ways.cache, &osmCache.Relations.cache,
+				&diffCache.Coords.cache, &diffCache.CoordsRel.cache, &diffCache.Ways.cache,
+			}
+		}
+		osmCache.Snappy, diffCache.Snappy = snappy, snappy
+		if err := osmCache.Open(); err != nil {
+			t.Fatal(err)
+		}
+		if err := diffCache.Open(); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range stores() {
+			if got := compressed(s.db); got != (snappy && nativeSnappy) {
+				t.Errorf("%s: compressed = %t with Snappy setting %t", s.path, got, snappy)
+			}
+		}
+		if err := errors.Join(osmCache.Close(), diffCache.Close()); err != nil {
+			t.Fatal(err)
+		}
+		osmCache.Snappy, diffCache.Snappy = !snappy, !snappy
+		if err := osmCache.OpenExisting(); err != nil {
+			t.Fatal(err)
+		}
+		if err := diffCache.OpenExisting(); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range stores() {
+			got, err := s.get(key)
+			if err != nil || !bytes.Equal(got, value) {
+				t.Errorf("%s: reading after changing compression: match %t, error %v", s.path, bytes.Equal(got, value), err)
+			}
+		}
+		if err := errors.Join(osmCache.Close(), diffCache.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestOpenExistingCache(t *testing.T) {
 	dir := t.TempDir()
 	osmCache := NewOSMCache(dir)
@@ -166,7 +240,7 @@ func TestCreateCache(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newNodesCache(cacheDir, true)
+	cache, err := newNodesCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -181,7 +255,7 @@ func TestReadWriteNode(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newNodesCache(cacheDir, true)
+	cache, err := newNodesCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -193,7 +267,7 @@ func TestReadWriteNode(t *testing.T) {
 	cache.PutNode(node)
 	cache.Close()
 
-	cache, err = newNodesCache(cacheDir, true)
+	cache, err = newNodesCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -215,7 +289,7 @@ func TestReadWriteWay(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir, true)
+	cache, err := newWaysCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -228,7 +302,7 @@ func TestReadWriteWay(t *testing.T) {
 	cache.PutWay(way)
 	cache.Close()
 
-	cache, err = newWaysCache(cacheDir, true)
+	cache, err = newWaysCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -250,7 +324,7 @@ func TestReadMissingWay(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir, true)
+	cache, err := newWaysCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -268,7 +342,7 @@ func BenchmarkWriteWay(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir, true)
+	cache, err := newWaysCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal()
 	}
@@ -290,7 +364,7 @@ func BenchmarkReadWay(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newWaysCache(cacheDir, true)
+	cache, err := newWaysCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal()
 	}
@@ -335,7 +409,7 @@ func TestIDs(t *testing.T) {
 
 func TestIterReportsCorruptElement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ways")
-	ways, err := newWaysCache(path, true)
+	ways, err := newWaysCache(path, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +433,7 @@ func TestIterReportsCorruptElement(t *testing.T) {
 
 func TestReverseIndexReportsCorruptBunch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "coords_index")
-	idx, err := newCoordsRefIndex(path, true)
+	idx, err := newCoordsRefIndex(path, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}

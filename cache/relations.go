@@ -12,10 +12,10 @@ type RelationsCache struct {
 	cache
 }
 
-func newRelationsCache(path string, createIfMissing bool) (*RelationsCache, error) {
+func newRelationsCache(path string, opts openOptions) (*RelationsCache, error) {
 	cache := RelationsCache{}
 	cache.options = &globalCacheOptions.Relations
-	err := cache.open(path, createIfMissing)
+	err := cache.open(path, opts)
 	if err != nil {
 		return nil, err
 	}

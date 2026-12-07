@@ -82,7 +82,7 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 	previous := runtime.GOMAXPROCS(procs)
 	defer runtime.GOMAXPROCS(previous)
 
-	cache, err := newDeltaCoordsCache(t.TempDir(), true)
+	cache, err := newDeltaCoordsCache(t.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func checkReadOnlyDeltaCoords(t *testing.T, procs, capacity, wantShards int) {
 }
 
 func TestReadOnlyBunchBufferReuse(t *testing.T) {
-	c, err := newDeltaCoordsCache(t.TempDir(), true)
+	c, err := newDeltaCoordsCache(t.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestReadOnlyBunchBufferReuse(t *testing.T) {
 }
 
 func TestLinearImportCoordsAcrossSlices(t *testing.T) {
-	cache, err := newDeltaCoordsCache(t.TempDir(), true)
+	cache, err := newDeltaCoordsCache(t.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func checkReadWriteDeltaCoords(t *testing.T, withLinearImport bool) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir, true)
+	cache, err := newDeltaCoordsCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -356,7 +356,7 @@ func TestSingleUpdate(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir, true)
+	cache, err := newDeltaCoordsCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -388,7 +388,7 @@ func BenchmarkWriteDeltaCoords(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir, true)
+	cache, err := newDeltaCoordsCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal()
 	}
@@ -416,7 +416,7 @@ func BenchmarkReadDeltaCoords(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newDeltaCoordsCache(cacheDir, true)
+	cache, err := newDeltaCoordsCache(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal()
 	}

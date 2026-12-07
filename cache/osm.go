@@ -19,6 +19,7 @@ var (
 const SKIP int64 = -1
 
 type OSMCache struct {
+	Snappy    bool // Compress newly written LevelDB blocks when the cache is opened.
 	dir       string
 	Coords    *DeltaCoordsCache
 	Ways      *WaysCache
@@ -67,22 +68,23 @@ func (c *OSMCache) OpenExisting() error {
 }
 
 func (c *OSMCache) open(createIfMissing bool) error {
+	opts := openOptions{createIfMissing: createIfMissing, snappy: c.Snappy}
 	var err error
-	c.Coords, err = newDeltaCoordsCache(filepath.Join(c.dir, "coords"), createIfMissing)
+	c.Coords, err = newDeltaCoordsCache(filepath.Join(c.dir, "coords"), opts)
 	if err != nil {
 		return err
 	}
-	c.Nodes, err = newNodesCache(filepath.Join(c.dir, "nodes"), createIfMissing)
-	if err != nil {
-		c.Close()
-		return err
-	}
-	c.Ways, err = newWaysCache(filepath.Join(c.dir, "ways"), createIfMissing)
+	c.Nodes, err = newNodesCache(filepath.Join(c.dir, "nodes"), opts)
 	if err != nil {
 		c.Close()
 		return err
 	}
-	c.Relations, err = newRelationsCache(filepath.Join(c.dir, "relations"), createIfMissing)
+	c.Ways, err = newWaysCache(filepath.Join(c.dir, "ways"), opts)
+	if err != nil {
+		c.Close()
+		return err
+	}
+	c.Relations, err = newRelationsCache(filepath.Join(c.dir, "relations"), opts)
 	if err != nil {
 		c.Close()
 		return err
@@ -174,8 +176,13 @@ type cache struct {
 	ro      *levigo.ReadOptions
 }
 
-func (c *cache) open(path string, createIfMissing bool) error {
-	if !createIfMissing {
+type openOptions struct {
+	createIfMissing bool
+	snappy          bool
+}
+
+func (c *cache) open(path string, openOpts openOptions) error {
+	if !openOpts.createIfMissing {
 		// Even with creation disabled LevelDB can create the directory and lock file.
 		if _, err := os.Stat(filepath.Join(path, "CURRENT")); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -187,7 +194,12 @@ func (c *cache) open(path string, createIfMissing bool) error {
 	c.path = path
 	opts := levigo.NewOptions()
 	defer opts.Close()
-	opts.SetCreateIfMissing(createIfMissing)
+	opts.SetCreateIfMissing(openOpts.createIfMissing)
+	compression := levigo.NoCompression
+	if openOpts.snappy {
+		compression = levigo.SnappyCompression
+	}
+	opts.SetCompression(compression)
 	if c.options.CacheSizeM > 0 {
 		c.cache = levigo.NewLRUCache(c.options.CacheSizeM * 1024 * 1024)
 		opts.SetCache(c.cache)

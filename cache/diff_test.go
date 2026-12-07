@@ -25,7 +25,7 @@ func TestDiffCache(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newCoordsRefIndex(cacheDir, true)
+	cache, err := newCoordsRefIndex(cacheDir, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -53,7 +53,7 @@ func TestDiffCache(t *testing.T) {
 }
 
 func TestConcurrentRefAdds(t *testing.T) {
-	index, err := newCoordsRefIndex(t.TempDir(), true)
+	index, err := newCoordsRefIndex(t.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestWriteDiff(t *testing.T) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, true)
+	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal()
 	}
@@ -247,7 +247,7 @@ func TestWriteDiff(t *testing.T) {
 }
 
 func TestLinearImportMergeAcrossBunches(t *testing.T) {
-	index, err := newCoordsRefIndex(t.TempDir(), true)
+	index, err := newCoordsRefIndex(t.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func BenchmarkWriteDiff(b *testing.B) {
 	cacheDir, _ := os.MkdirTemp("", "imposm_test")
 	defer os.RemoveAll(cacheDir)
 
-	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, true)
+	cache, err := newRefIndex(cacheDir, &globalCacheOptions.CoordsIndex, openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal()
 	}
@@ -313,7 +313,7 @@ func BenchmarkWriteDiff(b *testing.B) {
 }
 
 func BenchmarkAddFromWayExistingRefs(b *testing.B) {
-	index, err := newCoordsRefIndex(b.TempDir(), true)
+	index, err := newCoordsRefIndex(b.TempDir(), openOptions{createIfMissing: true})
 	if err != nil {
 		b.Fatal(err)
 	}
