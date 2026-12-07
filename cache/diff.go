@@ -244,6 +244,7 @@ func init() {
 // bunchRefCache
 type bunchRefCache struct {
 	cache
+	bitmapIDs    bool
 	updateMu     sync.Mutex // Updates read and replace an entire LevelDB bunch.
 	linearImport bool
 	ctx          context.Context
@@ -281,6 +282,7 @@ func newCoordsRefIndex(dir string, createIfMissing bool) (*CoordsRefIndex, error
 	if err != nil {
 		return nil, err
 	}
+	cache.bitmapIDs = true
 	return &CoordsRefIndex{cache}, nil
 }
 
@@ -300,8 +302,17 @@ func newWaysRefIndex(dir string, createIfMissing bool) (*WaysRefIndex, error) {
 	return &WaysRefIndex{cache}, nil
 }
 
+const refBunchSize = 64
+
+func (index *bunchRefCache) bunchEncoding(bunchID int64) binary.IDBunch {
+	if index.bitmapIDs {
+		return binary.IDBunch{FirstID: bunchID * refBunchSize, Size: refBunchSize}
+	}
+	return binary.IDBunch{}
+}
+
 func (index *bunchRefCache) getBunchID(id int64) int64 {
-	return id / 64
+	return id / refBunchSize
 }
 
 func (index *bunchRefCache) Flush() error {
@@ -371,7 +382,7 @@ func (index *bunchRefCache) readBunch(key []byte, bunch *idRefBunch) error {
 		return err
 	}
 	if data != nil {
-		bunch.idRefs, err = binary.DecodeIDRefsBunch(data, bunch.idRefs)
+		bunch.idRefs, err = index.bunchEncoding(bunch.id).UnmarshalRefs(data, bunch.idRefs)
 		return index.storeError("decoding index", err)
 	} else {
 		bunch.idRefs = bunch.idRefs[:0]
@@ -419,7 +430,7 @@ func (index *bunchRefCache) addBunchRefs(bunch *idRefBunch, ids []int64, ref int
 	if !changed {
 		return nil
 	}
-	data := binary.MarshalIDRefsBunch2(bunch.idRefs, bytePool.get())
+	data := index.bunchEncoding(bunch.id).MarshalRefs(bunch.idRefs, bytePool.get())
 	defer bytePool.release(data)
 	return index.put(key, data)
 }
@@ -431,7 +442,8 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 	index.updateMu.Lock()
 	defer index.updateMu.Unlock()
 
-	keyBuf := idToKeyBuf(index.getBunchID(id))
+	bunchID := index.getBunchID(id)
+	keyBuf := idToKeyBuf(bunchID)
 
 	data, err := index.get(keyBuf)
 	if err != nil {
@@ -441,17 +453,16 @@ func (index *bunchRefCache) DeleteRef(id, ref int64) error {
 	if data != nil {
 		idRefs := idRefsPool.get()
 		defer idRefsPool.release(idRefs)
-		idRefs, err = binary.DecodeIDRefsBunch(data, idRefs)
+		idRefs, err = index.bunchEncoding(bunchID).UnmarshalRefs(data, idRefs)
 		if err != nil {
 			return index.storeError("decoding index", err)
 		}
-		idRefBunch := idRefBunch{index.getBunchID(id), idRefs}
+		idRefBunch := idRefBunch{bunchID, idRefs}
 		idRef := idRefBunch.get(id)
 		if idRef != nil {
 			idRef.Delete(ref)
-			data := bytePool.get()
+			data := index.bunchEncoding(bunchID).MarshalRefs(idRefs, bytePool.get())
 			defer bytePool.release(data)
-			data = binary.MarshalIDRefsBunch2(idRefs, data)
 			return index.put(keyBuf, data)
 		}
 	}
@@ -465,7 +476,8 @@ func (index *bunchRefCache) Delete(id int64) error {
 	index.updateMu.Lock()
 	defer index.updateMu.Unlock()
 
-	keyBuf := idToKeyBuf(index.getBunchID(id))
+	bunchID := index.getBunchID(id)
+	keyBuf := idToKeyBuf(bunchID)
 
 	data, err := index.get(keyBuf)
 	if err != nil {
@@ -475,17 +487,16 @@ func (index *bunchRefCache) Delete(id int64) error {
 	if data != nil {
 		idRefs := idRefsPool.get()
 		defer idRefsPool.release(idRefs)
-		idRefs, err = binary.DecodeIDRefsBunch(data, idRefs)
+		idRefs, err = index.bunchEncoding(bunchID).UnmarshalRefs(data, idRefs)
 		if err != nil {
 			return index.storeError("decoding index", err)
 		}
-		idRefBunch := idRefBunch{index.getBunchID(id), idRefs}
+		idRefBunch := idRefBunch{bunchID, idRefs}
 		idRef := idRefBunch.get(id)
 		if idRef != nil {
 			idRef.Refs = []int64{}
-			data := bytePool.get()
+			data := index.bunchEncoding(bunchID).MarshalRefs(idRefs, bytePool.get())
 			defer bytePool.release(data)
-			data = binary.MarshalIDRefsBunch2(idRefs, data)
 			return index.put(keyBuf, data)
 		}
 	}
@@ -682,10 +693,11 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 		return nil, err
 	}
 
+	encoding := index.bunchEncoding(idFromKeyBuf(keyBuf))
 	if data == nil {
-		return binary.MarshalIDRefsBunch2(newBunch, bytePool.get()), nil
+		return encoding.MarshalRefs(newBunch, bytePool.get()), nil
 	}
-	scratch.decoded, err = binary.DecodeIDRefsBunch(data, scratch.decoded)
+	scratch.decoded, err = encoding.UnmarshalRefs(data, scratch.decoded)
 	if err != nil {
 		return nil, index.storeError("decoding index", err)
 	}
@@ -696,7 +708,7 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 	scratch.merged = slices.Grow(scratch.merged[:0], maxEntries)
 	bunch := append(scratch.merged, scratch.decoded...)
 	bunch = mergeBunch(bunch, newBunch)
-	data = binary.MarshalIDRefsBunch2(bunch, bytePool.get())
+	data = encoding.MarshalRefs(bunch, bytePool.get())
 	clear(scratch.merged[:maxEntries])
 	return data, nil
 }

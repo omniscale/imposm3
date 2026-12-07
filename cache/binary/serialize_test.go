@@ -1,6 +1,8 @@
 package binary
 
 import (
+	"encoding/hex"
+	"slices"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v3"
@@ -67,6 +69,36 @@ func TestMarshalWay(t *testing.T) {
 		t.Error("nodes do not match")
 	}
 
+}
+
+func TestWayCacheEncodings(t *testing.T) {
+	// Both records contain the same four refs, including a negative and a zero delta.
+	const legacy = "120ee80702ffffffffffffffffff0100"
+	const zigzag = "1a05d00f040100"
+	refs := []int64{1000, 1002, 1001, 1001}
+	for _, record := range []string{legacy, zigzag} {
+		data, err := hex.DecodeString(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		way, err := UnmarshalWay(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(way.Refs, refs) {
+			t.Fatalf("decoded refs %v, want %v", way.Refs, refs)
+		}
+		updated, err := MarshalWay(way)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := hex.EncodeToString(updated); got != zigzag {
+			t.Errorf("encoded way = %s, want %s", got, zigzag)
+		}
+		if !slices.Equal(way.Refs, refs) {
+			t.Errorf("marshal changed refs to %v", way.Refs)
+		}
+	}
 }
 
 func BenchmarkMarshalWay(b *testing.B) {
@@ -136,7 +168,7 @@ func TestMarshalRelation(t *testing.T) {
 
 func TestDeltaPack(t *testing.T) {
 	ids := []int64{1000, 999, 1001, -8, 1234}
-	deltaPack(ids)
+	ids = deltaPack(ids)
 
 	for i, id := range []int64{1000, -1, 2, -1009, 1242} {
 		if ids[i] != id {

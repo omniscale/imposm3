@@ -273,7 +273,7 @@ func (c *DeltaCoordsCache) PutCoords(nodes []osm.Node) error {
 					defer batch.Close()
 				}
 				entries = appendCoords(entries[:0], nodes[start:i])
-				packed = binary.MarshalDeltaNodes(entries, packed)
+				packed = c.bunchEncoding(currentBunchID).MarshalCoords(entries, packed)
 				batch.Put(idToKeyBuf(currentBunchID), packed)
 			} else {
 				bunch, err := c.getBunch(currentBunchID)
@@ -325,7 +325,7 @@ func (c *DeltaCoordsCache) putCoordsPacked(bunchID int64, nodes []binary.CoordEn
 	}
 
 	data := make([]byte, 512)
-	data = binary.MarshalDeltaNodes(nodes, data)
+	data = c.bunchEncoding(bunchID).MarshalCoords(nodes, data)
 
 	err := c.put(keyBuf, data)
 	if err != nil {
@@ -349,12 +349,16 @@ func (c *DeltaCoordsCache) getCoordsPacked(bunchID int64, nodes []binary.CoordEn
 	if data == nil {
 		return nodes, nil
 	}
-	nodes, err = binary.UnmarshalDeltaNodes(data, nodes)
+	nodes, err = c.bunchEncoding(bunchID).UnmarshalCoords(data, nodes)
 	if err != nil {
 		return nil, c.storeError("decoding coordinates from", err)
 	}
 
 	return nodes, nil
+}
+
+func (c *DeltaCoordsCache) bunchEncoding(bunchID int64) binary.IDBunch {
+	return binary.IDBunch{FirstID: bunchID * c.bunchSize, Size: c.bunchSize}
 }
 
 func (c *DeltaCoordsCache) getBunchID(nodeID int64) int64 {

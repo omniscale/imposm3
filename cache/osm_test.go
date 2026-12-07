@@ -1,16 +1,112 @@
 package cache
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v3"
+	"github.com/omniscale/imposm3/cache/binary"
+	"github.com/omniscale/imposm3/element"
 )
+
+func TestUpdateLegacyCache(t *testing.T) {
+	dir := t.TempDir()
+	c, idx := NewOSMCache(dir), NewDiffCache(dir)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(c.Open())
+	check(idx.Open())
+
+	// Seed all three stores with the encoding used before bitmaps and ZigZag way refs.
+	const coordBase int64 = 992
+	coords := make([]binary.CoordEntry, 32)
+	for i := range coords {
+		coords[i] = binary.CoordEntry{ID: coordBase + int64(i), Coord: osm.Coord{X: 9, Y: 20}}
+	}
+	check(c.Coords.put(idToKeyBuf(coordBase/32), binary.MarshalDeltaNodes(coords, nil)))
+	const indexBase int64 = 960
+	refs := make([]element.IDRefs, 64)
+	for i := range refs {
+		refs[i] = element.IDRefs{ID: indexBase + int64(i), Refs: []int64{10, 20}}
+	}
+	check(idx.Coords.put(idToKeyBuf(indexBase/64), binary.MarshalIDRefsBunch2(refs, nil)))
+	legacyWay, err := hex.DecodeString("120de80702ffffffffffffffffff01")
+	check(err)
+	for _, id := range []int64{10, 20} {
+		check(c.Ways.put(idToKeyBuf(id), legacyWay))
+	}
+	check(c.Close())
+	check(idx.Close())
+
+	check(c.OpenExisting())
+	check(idx.OpenExisting())
+	way, err := c.Ways.GetWay(10)
+	check(err)
+	check(c.Coords.FillWay(way))
+	if !slices.Equal(way.Refs, []int64{1000, 1002, 1001}) || len(way.Coords) != 3 {
+		t.Fatal(way)
+	}
+	way.Refs = append(way.Refs, 1000)
+	check(c.Ways.PutWay(way))
+	n := mknode(1000)
+	n.X = 13
+	check(c.Coords.PutCoords([]osm.Node{n}))
+	check(c.Coords.DeleteCoord(coordBase))
+	check(idx.Coords.SetLinearImport(true))
+	check(idx.Coords.AddFromWay(&osm.Way{Element: osm.Element{ID: 30}, Refs: way.Refs}))
+	check(idx.Coords.SetLinearImport(false))
+	check(idx.Coords.DeleteRef(1002, 20))
+	check(c.Close())
+	check(idx.Close())
+
+	check(c.OpenExisting())
+	defer c.Close()
+	check(idx.OpenExisting())
+	defer idx.Close()
+	updated, err := c.Ways.GetWay(10)
+	check(err)
+	check(c.Coords.FillWay(updated))
+	if !slices.Equal(updated.Refs, []int64{1000, 1002, 1001, 1000}) || math.Abs(updated.Coords[3].X-13) > 1e-6 {
+		t.Fatal(updated)
+	}
+	if _, err = c.Coords.GetCoord(coordBase); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted coordinate: %v", err)
+	}
+	if got := idx.Coords.mustGetRefs(t, 1002); !slices.Equal(got, []int64{10, 30}) {
+		t.Fatalf("updated index: %v", got)
+	}
+	if got := idx.Coords.mustGetRefs(t, 1001); !slices.Equal(got, []int64{10, 20, 30}) {
+		t.Fatalf("merged index: %v", got)
+	}
+	raw, err := c.Ways.get(idToKeyBuf(20))
+	check(err)
+	if !bytes.Equal(raw, legacyWay) {
+		t.Fatal("untouched legacy way was rewritten")
+	}
+	raw, err = c.Coords.get(idToKeyBuf(coordBase / 32))
+	check(err)
+	if len(raw) <= 1 || raw[0] != 0 {
+		t.Fatal("expected upgraded coordinate bunch")
+	}
+	raw, err = idx.Coords.get(idToKeyBuf(indexBase / 64))
+	check(err)
+	if len(raw) <= 1 || raw[0] != 0 {
+		t.Fatal("expected upgraded reverse-index bunch")
+	}
+}
 
 func TestOpenExistingCache(t *testing.T) {
 	dir := t.TempDir()

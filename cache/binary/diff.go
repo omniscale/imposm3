@@ -2,94 +2,34 @@ package binary
 
 import (
 	"encoding/binary"
+	"slices"
 
 	"github.com/omniscale/imposm3/element"
 )
 
 func MarshalIDRefsBunch(idRefs []element.IDRefs) []byte {
-	buf := make([]byte, len(idRefs)*(4+1+6)+binary.MaxVarintLen64)
-
-	lastRef := int64(0)
-	lastID := int64(0)
-	nextPos := 0
-
-	nextPos += binary.PutUvarint(buf[nextPos:], uint64(len(idRefs)))
-
-	for _, idRef := range idRefs {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, len(buf)*2)
-			copy(tmp, buf)
-			buf = tmp
-		}
-		nextPos += binary.PutVarint(buf[nextPos:], idRef.ID-lastID)
-		lastID = idRef.ID
-	}
-	for _, idRef := range idRefs {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, len(buf)*2)
-			copy(tmp, buf)
-			buf = tmp
-		}
-		nextPos += binary.PutUvarint(buf[nextPos:], uint64(len(idRef.Refs)))
-	}
-	for _, idRef := range idRefs {
-		for _, ref := range idRef.Refs {
-			if len(buf)-nextPos < binary.MaxVarintLen64 {
-				tmp := make([]byte, len(buf)*2)
-				copy(tmp, buf)
-				buf = tmp
-			}
-			nextPos += binary.PutVarint(buf[nextPos:], ref-lastRef)
-			lastRef = ref
-		}
-	}
-	return buf[:nextPos]
+	return MarshalIDRefsBunch2(idRefs, nil)
 }
 
 func MarshalIDRefsBunch2(idRefs []element.IDRefs, buf []byte) []byte {
-	lastRef := int64(0)
-	lastID := int64(0)
-	nextPos := 0
+	return (IDBunch{}).MarshalRefs(idRefs, buf)
+}
 
-	estSize := len(idRefs)*(4+1+6) + binary.MaxVarintLen64
-	if cap(buf) < estSize {
-		buf = make([]byte, estSize)
-	} else {
-		// expand to full capacity
-		buf = buf[:cap(buf)]
+func (b IDBunch) MarshalRefs(idRefs []element.IDRefs, buf []byte) []byte {
+	buf = slices.Grow(buf[:0], len(idRefs)*11+binary.MaxVarintLen64)
+	buf, mask := b.appendIDs(buf, len(idRefs), func(i int) int64 { return idRefs[i].ID })
+	idsEnd := len(buf)
+	for _, entry := range idRefs {
+		buf = binary.AppendUvarint(buf, uint64(len(entry.Refs)))
 	}
-
-	nextPos += binary.PutUvarint(buf[nextPos:], uint64(len(idRefs)))
-
-	for _, idRef := range idRefs {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, cap(buf)*2)
-			copy(tmp, buf[:nextPos])
-			buf = tmp
-		}
-		nextPos += binary.PutVarint(buf[nextPos:], idRef.ID-lastID)
-		lastID = idRef.ID
-	}
-	for _, idRef := range idRefs {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, cap(buf)*2)
-			copy(tmp, buf[:nextPos])
-			buf = tmp
-		}
-		nextPos += binary.PutUvarint(buf[nextPos:], uint64(len(idRef.Refs)))
-	}
-	for _, idRef := range idRefs {
-		for _, ref := range idRef.Refs {
-			if len(buf)-nextPos < binary.MaxVarintLen64 {
-				tmp := make([]byte, cap(buf)*2)
-				copy(tmp, buf[:nextPos])
-				buf = tmp
-			}
-			nextPos += binary.PutVarint(buf[nextPos:], ref-lastRef)
+	var lastRef int64
+	for _, entry := range idRefs {
+		for _, ref := range entry.Refs {
+			buf = binary.AppendVarint(buf, ref-lastRef)
 			lastRef = ref
 		}
 	}
-	return buf[:nextPos]
+	return b.packBitmap(buf, idsEnd, mask)
 }
 
 func UnmarshalIDRefsBunch(buf []byte) []element.IDRefs {
@@ -145,37 +85,32 @@ func UnmarshalIDRefsBunch2(buf []byte, idRefs []element.IDRefs) []element.IDRefs
 }
 
 func DecodeIDRefsBunch(buf []byte, idRefs []element.IDRefs) ([]element.IDRefs, error) {
-	length, n := binary.Uvarint(buf)
-	if n <= 0 || length > uint64(len(buf)-n)/2 {
-		return nil, errVarInt
+	return (IDBunch{}).UnmarshalRefs(buf, idRefs)
+}
+
+func (b IDBunch) UnmarshalRefs(buf []byte, idRefs []element.IDRefs) ([]element.IDRefs, error) {
+	count, mask, body, err := b.readHeader(buf, 2)
+	if err != nil {
+		return nil, err
 	}
-
-	offset := n
-
-	if uint64(cap(idRefs)) < length {
-		idRefs = make([]element.IDRefs, length)
+	if cap(idRefs) < count {
+		idRefs = make([]element.IDRefs, count)
 	} else {
-		idRefs = idRefs[:length]
+		idRefs = idRefs[:count]
 	}
-
-	last := int64(0)
-	for i := 0; uint64(i) < length; i++ {
-		idRefs[i].ID, n = binary.Varint(buf[offset:])
-		if n <= 0 {
-			return nil, errVarInt
-		}
-		offset += n
-		idRefs[i].ID += last
-		last = idRefs[i].ID
+	body, err = b.readIDs(body, count, mask, func(i int, id int64) { idRefs[i].ID = id })
+	if err != nil {
+		return nil, err
 	}
+	var offset, n int
 	var totalRefs, numRefs uint64
-	for i := 0; uint64(i) < length; i++ {
-		numRefs, n = binary.Uvarint(buf[offset:])
+	for i := range idRefs {
+		numRefs, n = binary.Uvarint(body[offset:])
 		if n <= 0 {
 			return nil, errVarInt
 		}
 		offset += n
-		if totalRefs > uint64(len(buf)-offset) || numRefs > uint64(len(buf)-offset)-totalRefs {
+		if totalRefs > uint64(len(body)-offset) || numRefs > uint64(len(body)-offset)-totalRefs {
 			return nil, errVarInt
 		}
 		totalRefs += numRefs
@@ -185,10 +120,10 @@ func DecodeIDRefsBunch(buf []byte, idRefs []element.IDRefs) ([]element.IDRefs, e
 			idRefs[i].Refs = idRefs[i].Refs[:numRefs]
 		}
 	}
-	last = 0
-	for idIdx := 0; uint64(idIdx) < length; idIdx++ {
+	var last int64
+	for idIdx := range idRefs {
 		for refIdx := 0; refIdx < len(idRefs[idIdx].Refs); refIdx++ {
-			idRefs[idIdx].Refs[refIdx], n = binary.Varint(buf[offset:])
+			idRefs[idIdx].Refs[refIdx], n = binary.Varint(body[offset:])
 			if n <= 0 {
 				return nil, errVarInt
 			}
@@ -196,6 +131,9 @@ func DecodeIDRefsBunch(buf []byte, idRefs []element.IDRefs) ([]element.IDRefs, e
 			idRefs[idIdx].Refs[refIdx] += last
 			last = idRefs[idIdx].Refs[refIdx]
 		}
+	}
+	if mask != 0 && offset != len(body) {
+		return nil, errVarInt
 	}
 	return idRefs, nil
 }

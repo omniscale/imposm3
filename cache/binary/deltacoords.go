@@ -3,6 +3,7 @@ package binary
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	osm "github.com/omniscale/go-osm/v3"
 )
@@ -14,85 +15,51 @@ type CoordEntry struct {
 }
 
 func MarshalDeltaNodes(nodes []CoordEntry, buf []byte) []byte {
-	estimatedLength := len(nodes)*4*3 + binary.MaxVarintLen64
+	return (IDBunch{}).MarshalCoords(nodes, buf)
+}
 
-	if cap(buf) < estimatedLength {
-		buf = make([]byte, estimatedLength)
-	} else {
-		// resize slice to full capacity
-		buf = buf[:cap(buf)-1]
-	}
-
-	lastID := int64(0)
-	nextPos := binary.PutUvarint(buf, uint64(len(nodes)))
-
-	for i := range nodes {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, len(buf)*3/2)
-			copy(tmp, buf)
-			buf = tmp
-		}
-		nextPos += binary.PutVarint(buf[nextPos:], nodes[i].ID-lastID)
-		lastID = nodes[i].ID
-	}
-
-	lastLong := int64(0)
-	for i := range nodes {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, len(buf)*3/2)
-			copy(tmp, buf)
-			buf = tmp
-		}
-		long := int64(CoordToInt(nodes[i].X))
-		nextPos += binary.PutVarint(buf[nextPos:], long-lastLong)
+func (b IDBunch) MarshalCoords(nodes []CoordEntry, buf []byte) []byte {
+	buf = slices.Grow(buf[:0], len(nodes)*12+binary.MaxVarintLen64)
+	buf, mask := b.appendIDs(buf, len(nodes), func(i int) int64 { return nodes[i].ID })
+	idsEnd := len(buf)
+	var lastLong, lastLat int64
+	for _, node := range nodes {
+		long := int64(CoordToInt(node.X))
+		buf = binary.AppendVarint(buf, long-lastLong)
 		lastLong = long
 	}
-
-	lastLat := int64(0)
-	for i := range nodes {
-		if len(buf)-nextPos < binary.MaxVarintLen64 {
-			tmp := make([]byte, len(buf)*3/2)
-			copy(tmp, buf)
-			buf = tmp
-		}
-		lat := int64(CoordToInt(nodes[i].Y))
-		nextPos += binary.PutVarint(buf[nextPos:], lat-lastLat)
+	for _, node := range nodes {
+		lat := int64(CoordToInt(node.Y))
+		buf = binary.AppendVarint(buf, lat-lastLat)
 		lastLat = lat
 	}
-
-	return buf[:nextPos]
+	return b.packBitmap(buf, idsEnd, mask)
 }
 
 var errVarInt = errors.New("invalid or truncated varint data")
 
 func UnmarshalDeltaNodes(buf []byte, nodes []CoordEntry) ([]CoordEntry, error) {
-	length, n := binary.Uvarint(buf)
-	if n <= 0 || length > uint64(len(buf)-n)/3 {
-		return nil, errVarInt
-	}
-	var offset = n
+	return (IDBunch{}).UnmarshalCoords(buf, nodes)
+}
 
-	if uint64(cap(nodes)) < length {
-		nodes = make([]CoordEntry, length)
+func (b IDBunch) UnmarshalCoords(buf []byte, nodes []CoordEntry) ([]CoordEntry, error) {
+	count, mask, body, err := b.readHeader(buf, 3)
+	if err != nil {
+		return nil, err
+	}
+	if cap(nodes) < count {
+		nodes = make([]CoordEntry, count)
 	} else {
-		nodes = nodes[:length]
+		nodes = nodes[:count]
 	}
-
-	lastID := int64(0)
-	for i := 0; uint64(i) < length; i++ {
-		id, n := binary.Varint(buf[offset:])
-		if n <= 0 {
-			return nil, errVarInt
-		}
-		offset += n
-		id = lastID + id
-		nodes[i].ID = id
-		lastID = id
+	body, err = b.readIDs(body, count, mask, func(i int, id int64) { nodes[i].ID = id })
+	if err != nil {
+		return nil, err
 	}
-
+	var offset int
 	lastLong := int64(0)
-	for i := 0; uint64(i) < length; i++ {
-		long, n := binary.Varint(buf[offset:])
+	for i := range nodes {
+		long, n := binary.Varint(body[offset:])
 		if n <= 0 {
 			return nil, errVarInt
 		}
@@ -103,8 +70,8 @@ func UnmarshalDeltaNodes(buf []byte, nodes []CoordEntry) ([]CoordEntry, error) {
 	}
 
 	lastLat := int64(0)
-	for i := 0; uint64(i) < length; i++ {
-		lat, n := binary.Varint(buf[offset:])
+	for i := range nodes {
+		lat, n := binary.Varint(body[offset:])
 		if n <= 0 {
 			return nil, errVarInt
 		}
@@ -114,5 +81,8 @@ func UnmarshalDeltaNodes(buf []byte, nodes []CoordEntry) ([]CoordEntry, error) {
 		lastLat = lat
 	}
 
+	if mask != 0 && offset != len(body) {
+		return nil, errVarInt
+	}
 	return nodes, nil
 }

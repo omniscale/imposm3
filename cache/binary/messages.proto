@@ -10,7 +10,8 @@ message Node {
 
 message Way {
     repeated string tags = 1;
-    repeated int64 refs = 2 [packed = true];
+    repeated int64 refs = 2 [packed = true]; // Legacy signed deltas.
+    repeated sint64 ref_deltas = 3 [packed = true];
 }
 
 message Relation {

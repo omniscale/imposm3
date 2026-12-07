@@ -36,14 +36,14 @@ func UnmarshalNode(data []byte) (node *osm.Node, err error) {
 	return node, err
 }
 
-func deltaPack(data []int64) {
-	if len(data) < 2 {
-		return
+func deltaPack(refs []int64) []int64 {
+	deltas := make([]int64, len(refs))
+	var last int64
+	for i, ref := range refs {
+		deltas[i] = ref - last
+		last = ref
 	}
-	lastVal := data[0]
-	for i := 1; i < len(data); i++ {
-		data[i], lastVal = data[i]-lastVal, data[i]
-	}
+	return deltas
 }
 
 func deltaUnpack(data []int64) {
@@ -58,8 +58,7 @@ func deltaUnpack(data []int64) {
 func MarshalWay(way *osm.Way) ([]byte, error) {
 	// TODO reuse Way to avoid make(Tags) for each way in tagsAsArray
 	pbfWay := &Way{}
-	deltaPack(way.Refs)
-	pbfWay.Refs = way.Refs
+	pbfWay.RefDeltas = deltaPack(way.Refs)
 	pbfWay.Tags = tagsAsArray(way.Tags)
 	return pbfWay.Marshal()
 }
@@ -72,8 +71,11 @@ func UnmarshalWay(data []byte) (way *osm.Way, err error) {
 	}
 
 	way = &osm.Way{}
-	deltaUnpack(pbfWay.Refs)
-	way.Refs = pbfWay.Refs
+	way.Refs = pbfWay.RefDeltas
+	if way.Refs == nil {
+		way.Refs = pbfWay.Refs
+	}
+	deltaUnpack(way.Refs)
 	way.Tags, err = tagsFromArray(pbfWay.Tags)
 	return way, err
 }
