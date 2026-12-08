@@ -107,7 +107,6 @@ func diffImportLoop(baseOpts config.Base, osmCache *cache.OSMCache, nextSeq <-ch
 	}
 
 	diffCache := cache.NewDiffCache(baseOpts.CacheDir)
-	diffCache.Snappy = baseOpts.CacheSnappy
 	if err := diffCache.OpenExisting(); err != nil {
 		return errors.Wrapf(err, "opening diff cache")
 	}

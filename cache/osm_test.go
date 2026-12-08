@@ -126,12 +126,13 @@ func TestCacheSnappy(t *testing.T) {
 		}
 		return size < uint64(len(value)/2)
 	}
-	// Source builds can link LevelDB without Snappy. Compare to a database
-	// explicitly requesting Snappy from the same native library.
+	// Seed coords as an older binary would. Source builds can link LevelDB
+	// without Snappy, so check whether the native library compressed the block.
+	dir := t.TempDir()
 	opts := levigo.NewOptions()
 	opts.SetCreateIfMissing(true)
 	opts.SetCompression(levigo.SnappyCompression)
-	reference, err := levigo.Open(t.TempDir(), opts)
+	reference, err := levigo.Open(filepath.Join(dir, "coords"), opts)
 	opts.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,6 @@ func TestCacheSnappy(t *testing.T) {
 	reference.Close()
 
 	for _, snappy := range []bool{false, true} {
-		dir := t.TempDir()
 		osmCache, diffCache := NewOSMCache(dir), NewDiffCache(dir)
 		stores := func() []*cache {
 			return []*cache{
@@ -148,22 +148,27 @@ func TestCacheSnappy(t *testing.T) {
 				&diffCache.Coords.cache, &diffCache.CoordsRel.cache, &diffCache.Ways.cache,
 			}
 		}
-		osmCache.Snappy, diffCache.Snappy = snappy, snappy
+		osmCache.Snappy = snappy
 		if err := osmCache.Open(); err != nil {
 			t.Fatal(err)
 		}
 		if err := diffCache.Open(); err != nil {
 			t.Fatal(err)
 		}
+		if got, err := osmCache.Coords.get(key); err != nil || !bytes.Equal(got, value) {
+			t.Fatalf("reading existing coords block: match %t, error %v", bytes.Equal(got, value), err)
+		}
 		for _, s := range stores() {
-			if got := compressed(s.db); got != (snappy && nativeSnappy) {
+			elementStore := s == &osmCache.Nodes.cache || s == &osmCache.Ways.cache || s == &osmCache.Relations.cache
+			want := snappy && nativeSnappy && elementStore
+			if got := compressed(s.db); got != want {
 				t.Errorf("%s: compressed = %t with Snappy setting %t", s.path, got, snappy)
 			}
 		}
 		if err := errors.Join(osmCache.Close(), diffCache.Close()); err != nil {
 			t.Fatal(err)
 		}
-		osmCache.Snappy, diffCache.Snappy = !snappy, !snappy
+		osmCache.Snappy = !snappy
 		if err := osmCache.OpenExisting(); err != nil {
 			t.Fatal(err)
 		}

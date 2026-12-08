@@ -21,7 +21,7 @@ var (
 	relIDs      = flags.String("rel", "", "relation")
 	full        = flags.Bool("full", false, "recurse into relations/ways")
 	deps        = flags.Bool("deps", false, "show dependent ways/relations")
-	cacheSnappy = flags.Bool("cache-snappy", false, "compress newly written LevelDB cache blocks with Snappy")
+	cacheSnappy = flags.Bool("cache-snappy", false, "compress newly written node, way, and relation cache blocks with Snappy")
 	cachedir    = flags.String("cachedir", "/tmp/imposm", "cache directory")
 )
 
@@ -184,7 +184,6 @@ func Query(args []string) {
 		log.Fatalf("[error] Opening OSM cache: %v", err)
 	}
 	diffCache := cache.NewDiffCache(*cachedir)
-	diffCache.Snappy = *cacheSnappy
 	err = diffCache.Open()
 	if err != nil {
 		log.Fatalf("[error] Opening diff cache: %v", err)

@@ -19,7 +19,7 @@ var (
 const SKIP int64 = -1
 
 type OSMCache struct {
-	Snappy    bool // Compress newly written LevelDB blocks when the cache is opened.
+	Snappy    bool // Compress newly written node, way, and relation blocks.
 	dir       string
 	Coords    *DeltaCoordsCache
 	Ways      *WaysCache

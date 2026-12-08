@@ -167,7 +167,6 @@ func runImport(importOpts config.Import) (retErr error) {
 		var diffCache *cache.DiffCache
 		if importOpts.Diff {
 			diffCache = cache.NewDiffCache(baseOpts.CacheDir)
-			diffCache.Snappy = baseOpts.CacheSnappy
 			if err = diffCache.Remove(); err != nil {
 				return err
 			}

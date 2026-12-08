@@ -68,7 +68,7 @@ Imposm stores the cache files in `/tmp/imposm`. You can change that path with ``
 
 Existing caches can be used in place after upgrading Imposm. Older binaries cannot reliably read the new records.
 
-Use ``-cache-snappy`` to compress newly written LevelDB blocks in the OSM cache and diff indexes. Compression is off by default. A build with Snappy support reads both compressed and uncompressed blocks with either setting. Use the same setting for the initial import and subsequent updates if you want compression throughout.
+Use ``-cache-snappy`` to compress newly written LevelDB blocks for nodes, ways, and relations. Compression is off by default. Imposm always writes new blocks in ``coords`` and the diff indexes uncompressed.
 
 Make sure that you have enough disk space for storing these cache files. The underlying LevelDB library will crash if it runs out of free space. 2-3 times the size of the PBF file is a good estimate for the cache size, even with -diff mode.
 

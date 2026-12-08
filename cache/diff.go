@@ -20,7 +20,6 @@ import (
 )
 
 type DiffCache struct {
-	Snappy    bool // Compress newly written LevelDB blocks when the cache is opened.
 	Dir       string
 	Coords    *CoordsRefIndex    // Stores which ways a coord references
 	CoordsRel *CoordsRelRefIndex // Stores which relations a coord references
@@ -103,7 +102,7 @@ func (c *DiffCache) OpenExisting() error {
 }
 
 func (c *DiffCache) open(createIfMissing bool) error {
-	opts := openOptions{createIfMissing: createIfMissing, snappy: c.Snappy}
+	opts := openOptions{createIfMissing: createIfMissing}
 	var err error
 	c.Coords, err = newCoordsRefIndex(filepath.Join(c.Dir, "coords_index"), opts)
 	if err != nil {

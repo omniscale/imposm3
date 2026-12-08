@@ -184,7 +184,7 @@ type Import struct {
 
 func addBaseFlags(opts *Base, flags *flag.FlagSet) {
 	flags.StringVar(&opts.Connection, "connection", "", "connection parameters")
-	flags.BoolVar(&opts.CacheSnappy, "cache-snappy", false, "compress newly written LevelDB cache blocks with Snappy")
+	flags.BoolVar(&opts.CacheSnappy, "cache-snappy", false, "compress newly written node, way, and relation cache blocks with Snappy")
 	flags.StringVar(&opts.CacheDir, "cachedir", defaultCacheDir, "cache directory")
 	flags.StringVar(&opts.DiffDir, "diffdir", "", "diff directory for last.state.txt")
 	flags.StringVar(&opts.MappingFile, "mapping", "", "mapping file")
