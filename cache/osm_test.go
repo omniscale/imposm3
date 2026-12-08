@@ -31,7 +31,7 @@ func TestUpdateLegacyCache(t *testing.T) {
 	check(c.Open())
 	check(idx.Open())
 
-	// Seed all three stores with the encoding used before bitmaps and ZigZag way refs.
+	// Seed coords and ways with the encoding used before bitmaps and ZigZag way refs.
 	const coordBase int64 = 992
 	coords := make([]binary.CoordEntry, 32)
 	for i := range coords {
@@ -43,7 +43,9 @@ func TestUpdateLegacyCache(t *testing.T) {
 	for i := range refs {
 		refs[i] = element.IDRefs{ID: indexBase + int64(i), Refs: []int64{10, 20}}
 	}
-	check(idx.Coords.put(idToKeyBuf(indexBase/64), binary.MarshalIDRefsBunch2(refs, nil)))
+	var encoder binary.RefBunchEncoder
+	bunchID := binary.RefBunchID(indexBase)
+	check(idx.Coords.put(idToKeyBuf(bunchID), encoder.Marshal(bunchID, refs, nil)))
 	legacyWay, err := hex.DecodeString("120de80702ffffffffffffffffff01")
 	check(err)
 	for _, id := range []int64{10, 20} {
@@ -101,11 +103,6 @@ func TestUpdateLegacyCache(t *testing.T) {
 	check(err)
 	if len(raw) <= 1 || raw[0] != 0 {
 		t.Fatal("expected upgraded coordinate bunch")
-	}
-	raw, err = idx.Coords.get(idToKeyBuf(indexBase / 64))
-	check(err)
-	if len(raw) <= 1 || raw[0] != 0 {
-		t.Fatal("expected upgraded reverse-index bunch")
 	}
 }
 
@@ -443,7 +440,7 @@ func TestReverseIndexReportsCorruptBunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer idx.Close()
-	if err := idx.put(idToKeyBuf(idx.getBunchID(1)), []byte{0xff}); err != nil {
+	if err := idx.put(idToKeyBuf(binary.RefBunchID(1)), []byte{0xff}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(err error) {

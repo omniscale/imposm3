@@ -1,8 +1,11 @@
 package cache
 
 import (
+	"math"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -105,12 +108,16 @@ func TestRefAddsAcrossBunches(t *testing.T) {
 	index.Coords.AddFromWay(&way)
 
 	// Looking up node 130 alone would hide any entries carried over from the previous bunch.
-	key := idToKeyBuf(index.Coords.getBunchID(130))
+	key := idToKeyBuf(binary.RefBunchID(130))
 	data, err := index.Coords.db.Get(index.Coords.ro, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := binary.UnmarshalIDRefsBunch2(data, nil); len(got) != 1 || got[0].ID != 130 {
+	got, err := binary.UnmarshalRefBunch(binary.RefBunchID(130), data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != 130 {
 		t.Fatalf("bunch for node 130: got %v, want only node 130", got)
 	}
 
@@ -225,7 +232,7 @@ func TestWriteDiff(t *testing.T) {
 	defer cache.Close()
 	cache.SetLinearImport(true)
 
-	// Bunch zero spans both signs and grows past the 64-entry buffer class.
+	// Cover negative and positive bunches on either side of zero.
 	for w := range 5 {
 		for n := -63; n < 200; n++ {
 			if err := cache.addRefs([]int64{int64(n)}, int64(w)); err != nil {
@@ -431,5 +438,92 @@ func TestIDRefBunches(t *testing.T) {
 	}
 	if len(bunches[1].idRefs) != 4 {
 		t.Fatal(bunches)
+	}
+}
+
+func TestRefIndexDeleteAndReopen(t *testing.T) {
+	index := NewDiffCache(t.TempDir())
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(index.Open())
+	defer index.Close()
+	stores := func() []*bunchRefCache {
+		return []*bunchRefCache{index.Coords.bunchRefCache, index.CoordsRel.bunchRefCache, index.Ways.bunchRefCache}
+	}
+	ids := []int64{math.MinInt64, -1, 0, 1000, 1001, math.MaxInt64}
+	index.StartLinearImport(nil)
+	for _, store := range stores() {
+		check(store.addRefs(slices.Clone(ids), math.MinInt64))
+	}
+	check(index.Close())
+	check(index.OpenExisting())
+	for _, store := range stores() {
+		check(store.addRefs(slices.Clone(ids), math.MaxInt64))
+		for _, id := range ids {
+			if got := store.mustGetRefs(t, id); !slices.Equal(got, []int64{math.MinInt64, math.MaxInt64}) {
+				t.Fatalf("%s[%d] = %v", store.path, id, got)
+			}
+			check(store.DeleteRef(id, math.MinInt64))
+		}
+		// 1000 and 1001 share a key. Removing the first must preserve its neighbor.
+		check(store.DeleteRef(1000, math.MaxInt64))
+		check(store.DeleteRef(1000, math.MaxInt64))
+		if got := store.mustGetRefs(t, 1000); got != nil {
+			t.Fatalf("deleted row: %v", got)
+		}
+		if got := store.mustGetRefs(t, 1001); !slices.Equal(got, []int64{math.MaxInt64}) {
+			t.Fatal(got)
+		}
+		for i, id := range ids {
+			if i%2 == 0 {
+				check(store.Delete(id))
+			} else {
+				check(store.DeleteRef(id, math.MaxInt64))
+			}
+		}
+	}
+	check(index.Close())
+	check(index.OpenExisting())
+	for _, store := range stores() {
+		for _, id := range ids {
+			value, err := store.get(idToKeyBuf(binary.RefBunchID(id)))
+			check(err)
+			if value != nil {
+				t.Fatalf("%s: empty bunch still stored for %d: %x", store.path, id, value)
+			}
+		}
+		check(store.addRefs([]int64{1000}, 100))
+		if got := store.mustGetRefs(t, 1000); !slices.Equal(got, []int64{100}) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestRefIndexRejectsOldFormat(t *testing.T) {
+	// Both Open and OpenExisting must refuse to mix old and new values.
+	for _, key := range [][]byte{idToKeyBuf(0), []byte("format")} {
+		path := filepath.Join(t.TempDir(), "coords_index")
+		old := cache{options: &globalCacheOptions.CoordsIndex}
+		if err := old.open(path, openOptions{createIfMissing: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := old.put(key, []byte{1, 0, 1, 2}); err != nil {
+			t.Fatal(err)
+		}
+		old.Close()
+		for _, create := range []bool{false, true} {
+			idx, err := newCoordsRefIndex(path, openOptions{createIfMissing: create})
+			if err == nil {
+				idx.Close()
+				t.Fatal("accepted old or unknown reverse-index format")
+			}
+			if !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "rebuild") {
+				t.Fatal(err)
+			}
+		}
 	}
 }

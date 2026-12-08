@@ -66,7 +66,7 @@ Cache files
 
 Imposm stores the cache files in `/tmp/imposm`. You can change that path with ``-cachedir``. Imposm can merge multiple OSM files into the same cache (e.g. when combining multiple extracts) with the ``-appendcache`` option or it can overwrite existing caches with ``-overwritecache``. Imposm will fail to ``-read`` if it finds existing cache files and if you don't specify either ``-appendcache`` or ``-overwritecache``.
 
-Existing caches can be used in place after upgrading Imposm. Older binaries cannot reliably read the new records.
+Existing OSM element caches can be reused after upgrading Imposm. If you use diff updates, rebuild older reverse indexes with ``imposm import -config config.json -write -diff`` before resuming updates. This reruns the write phase using your cached OSM data. Older binaries cannot reliably read the new records.
 
 Use ``-cache-snappy`` to compress newly written LevelDB blocks for nodes, ways, and relations. Compression is off by default. Imposm always writes new blocks in ``coords`` and the diff indexes uncompressed.
 

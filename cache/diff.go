@@ -245,8 +245,8 @@ func init() {
 // bunchRefCache
 type bunchRefCache struct {
 	cache
-	bitmapIDs    bool
-	updateMu     sync.Mutex // Updates read and replace an entire LevelDB bunch.
+	encoder      binary.RefBunchEncoder // protected by updateMu
+	updateMu     sync.Mutex             // Updates read and replace an entire LevelDB bunch.
 	linearImport bool
 	ctx          context.Context
 	fail         context.CancelCauseFunc
@@ -265,7 +265,34 @@ func newRefIndex(path string, opts *cacheOptions, openOpts openOptions) (*bunchR
 		return nil, err
 	}
 
+	if err := index.checkFormat(); err != nil {
+		index.cache.Close()
+		return nil, err
+	}
 	return &index, nil
+}
+
+// The two value formats can decode the same bytes differently. Identify the
+// format once per LevelDB, under a key distinct from every 8-byte bunch key.
+func (index *bunchRefCache) checkFormat() error {
+	const format = "grouped-parents-v1"
+	key := []byte("format")
+	value, err := index.get(key)
+	if err != nil || string(value) == format {
+		return err
+	}
+	if value == nil {
+		it := index.db.NewIterator(index.ro)
+		defer it.Close()
+		it.SeekToFirst()
+		if err := it.GetError(); err != nil {
+			return index.storeError("checking format of", err)
+		}
+		if !it.Valid() {
+			return index.put(key, []byte(format))
+		}
+	}
+	return fmt.Errorf("unsupported reverse-index format in %s: rebuild with import -write -diff", index.path)
 }
 
 type CoordsRefIndex struct {
@@ -283,7 +310,6 @@ func newCoordsRefIndex(dir string, openOpts openOptions) (*CoordsRefIndex, error
 	if err != nil {
 		return nil, err
 	}
-	cache.bitmapIDs = true
 	return &CoordsRefIndex{cache}, nil
 }
 
@@ -301,19 +327,6 @@ func newWaysRefIndex(dir string, openOpts openOptions) (*WaysRefIndex, error) {
 		return nil, err
 	}
 	return &WaysRefIndex{cache}, nil
-}
-
-const refBunchSize = 64
-
-func (index *bunchRefCache) bunchEncoding(bunchID int64) binary.IDBunch {
-	if index.bitmapIDs {
-		return binary.IDBunch{FirstID: bunchID * refBunchSize, Size: refBunchSize}
-	}
-	return binary.IDBunch{}
-}
-
-func (index *bunchRefCache) getBunchID(id int64) int64 {
-	return id / refBunchSize
 }
 
 func (index *bunchRefCache) Flush() error {
@@ -336,7 +349,7 @@ func (index *bunchRefCache) GetRefs(id int64) ([]int64, error) {
 	if index.linearImport {
 		panic("programming error: get not supported in linearImport mode")
 	}
-	bunch := idRefBunch{id: index.getBunchID(id), idRefs: idRefsPool.get()}
+	bunch := idRefBunch{id: binary.RefBunchID(id), idRefs: idRefsPool.get()}
 	defer func() { idRefsPool.release(bunch.idRefs) }()
 	if err := index.readBunch(idToKeyBuf(bunch.id), &bunch); err != nil {
 		return nil, err
@@ -364,9 +377,9 @@ func (index *bunchRefCache) addRefs(ids []int64, ref int64) error {
 	}
 	var bunch idRefBunch // Reuse the decoded refs across bunches in this call.
 	for len(ids) > 0 {
-		bunch.id = index.getBunchID(ids[0])
+		bunch.id = binary.RefBunchID(ids[0])
 		end := 1
-		for end < len(ids) && index.getBunchID(ids[end]) == bunch.id {
+		for end < len(ids) && binary.RefBunchID(ids[end]) == bunch.id {
 			end++
 		}
 		if err := index.addBunchRefs(&bunch, ids[:end], ref); err != nil {
@@ -383,7 +396,7 @@ func (index *bunchRefCache) readBunch(key []byte, bunch *idRefBunch) error {
 		return err
 	}
 	if data != nil {
-		bunch.idRefs, err = index.bunchEncoding(bunch.id).UnmarshalRefs(data, bunch.idRefs)
+		bunch.idRefs, err = binary.UnmarshalRefBunch(bunch.id, data, bunch.idRefs)
 		return index.storeError("decoding index", err)
 	} else {
 		bunch.idRefs = bunch.idRefs[:0]
@@ -431,77 +444,52 @@ func (index *bunchRefCache) addBunchRefs(bunch *idRefBunch, ids []int64, ref int
 	if !changed {
 		return nil
 	}
-	data := index.bunchEncoding(bunch.id).MarshalRefs(bunch.idRefs, bytePool.get())
+	data := index.encoder.Marshal(bunch.id, bunch.idRefs, bytePool.get())
 	defer bytePool.release(data)
 	return index.put(key, data)
 }
 
 func (index *bunchRefCache) DeleteRef(id, ref int64) error {
-	if index.linearImport {
-		panic("programming error: delete not supported in linearImport mode")
-	}
-	index.updateMu.Lock()
-	defer index.updateMu.Unlock()
-
-	bunchID := index.getBunchID(id)
-	keyBuf := idToKeyBuf(bunchID)
-
-	data, err := index.get(keyBuf)
-	if err != nil {
-		return err
-	}
-
-	if data != nil {
-		idRefs := idRefsPool.get()
-		defer idRefsPool.release(idRefs)
-		idRefs, err = index.bunchEncoding(bunchID).UnmarshalRefs(data, idRefs)
-		if err != nil {
-			return index.storeError("decoding index", err)
-		}
-		idRefBunch := idRefBunch{bunchID, idRefs}
-		idRef := idRefBunch.get(id)
-		if idRef != nil {
-			idRef.Delete(ref)
-			data := index.bunchEncoding(bunchID).MarshalRefs(idRefs, bytePool.get())
-			defer bytePool.release(data)
-			return index.put(keyBuf, data)
-		}
-	}
-	return nil
+	return index.deleteRefs(id, &ref)
 }
 
 func (index *bunchRefCache) Delete(id int64) error {
+	return index.deleteRefs(id, nil)
+}
+
+// A nil parent removes all reverse dependencies for id.
+func (index *bunchRefCache) deleteRefs(id int64, parent *int64) error {
 	if index.linearImport {
 		panic("programming error: delete not supported in linearImport mode")
 	}
 	index.updateMu.Lock()
 	defer index.updateMu.Unlock()
 
-	bunchID := index.getBunchID(id)
-	keyBuf := idToKeyBuf(bunchID)
-
-	data, err := index.get(keyBuf)
-	if err != nil {
+	bunch := idRefBunch{id: binary.RefBunchID(id), idRefs: idRefsPool.get()}
+	defer func() { idRefsPool.release(bunch.idRefs) }()
+	key := idToKeyBuf(bunch.id)
+	if err := index.readBunch(key, &bunch); err != nil {
 		return err
 	}
-
-	if data != nil {
-		idRefs := idRefsPool.get()
-		defer idRefsPool.release(idRefs)
-		idRefs, err = index.bunchEncoding(bunchID).UnmarshalRefs(data, idRefs)
-		if err != nil {
-			return index.storeError("decoding index", err)
-		}
-		idRefBunch := idRefBunch{bunchID, idRefs}
-		idRef := idRefBunch.get(id)
-		if idRef != nil {
-			idRef.Refs = []int64{}
-			data := index.bunchEncoding(bunchID).MarshalRefs(idRefs, bytePool.get())
-			defer bytePool.release(data)
-			return index.put(keyBuf, data)
+	entry := bunch.get(id)
+	if entry == nil {
+		return nil
+	}
+	if parent == nil {
+		entry.Refs = entry.Refs[:0]
+	} else {
+		before := len(entry.Refs)
+		entry.Delete(*parent)
+		if len(entry.Refs) == before {
+			return nil
 		}
 	}
-	return nil
+	if len(entry.Refs) == 0 && len(bunch.idRefs) == 1 {
+		return index.delete(key)
+	}
+	data := index.encoder.Marshal(bunch.id, bunch.idRefs, bytePool.get())
+	defer bytePool.release(data)
+	return index.put(key, data)
 }
 
 func (index *CoordsRefIndex) AddFromWay(way *osm.Way) error {
@@ -581,6 +569,7 @@ func (index *bunchRefCache) SetLinearImport(val bool) error {
 }
 
 type refWriterScratch struct {
+	encoder binary.RefBunchEncoder
 	decoded []element.IDRefs
 	merged  []element.IDRefs
 }
@@ -606,7 +595,7 @@ func (index *bunchRefCache) dispatch() {
 	buffer := make(idRefBunches)
 	for batch := range index.addc {
 		for _, id := range batch.ids {
-			buffer.add(index.getBunchID(id), id, batch.ref, &buffers)
+			buffer.add(binary.RefBunchID(id), id, batch.ref, &buffers)
 		}
 		if len(buffer) >= bufferSize {
 			index.write <- buffer
@@ -633,7 +622,11 @@ func (index *bunchRefCache) writeRefs(idRefs idRefBunches, scratch *refWriterScr
 		if err != nil {
 			return err
 		}
-		batch.Put(key, data)
+		if len(data) == 0 {
+			batch.Delete(key)
+		} else {
+			batch.Put(key, data)
+		}
 		bytePool.release(data)
 	}
 
@@ -694,11 +687,11 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 		return nil, err
 	}
 
-	encoding := index.bunchEncoding(idFromKeyBuf(keyBuf))
+	bunchID := idFromKeyBuf(keyBuf)
 	if data == nil {
-		return encoding.MarshalRefs(newBunch, bytePool.get()), nil
+		return scratch.encoder.Marshal(bunchID, newBunch, bytePool.get()), nil
 	}
-	scratch.decoded, err = encoding.UnmarshalRefs(data, scratch.decoded)
+	scratch.decoded, err = binary.UnmarshalRefBunch(bunchID, data, scratch.decoded)
 	if err != nil {
 		return nil, index.storeError("decoding index", err)
 	}
@@ -709,7 +702,7 @@ func (index *bunchRefCache) loadMergeMarshal(keyBuf []byte, newBunch []element.I
 	scratch.merged = slices.Grow(scratch.merged[:0], maxEntries)
 	bunch := append(scratch.merged, scratch.decoded...)
 	bunch = mergeBunch(bunch, newBunch)
-	data = encoding.MarshalRefs(bunch, bytePool.get())
+	data = scratch.encoder.Marshal(bunchID, bunch, bytePool.get())
 	clear(scratch.merged[:maxEntries])
 	return data, nil
 }
