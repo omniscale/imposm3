@@ -1,16 +1,88 @@
 package import_
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache"
 	"github.com/omniscale/imposm3/config"
+	"github.com/omniscale/imposm3/database"
 	"github.com/omniscale/imposm3/mapping"
 )
+
+type finalizationDB struct {
+	database.FullDB
+	steps          []string
+	generalizeTime time.Duration
+	generalizeErr  error
+}
+
+func (db *finalizationDB) Generalize() error {
+	time.Sleep(db.generalizeTime)
+	db.steps = append(db.steps, "generalize")
+	return db.generalizeErr
+}
+
+func (db *finalizationDB) Optimize() error {
+	db.steps = append(db.steps, "optimize")
+	return nil
+}
+
+func (db *finalizationDB) Finish() error {
+	db.steps = append(db.steps, "indexes")
+	return nil
+}
+
+func TestFinishImport(t *testing.T) {
+	db := &finalizationDB{}
+	if err := finishImport(db, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(db.steps, []string{"generalize", "optimize", "indexes"}) {
+		t.Fatal(db.steps)
+	}
+}
+
+func TestFinishImportWaitsForCompaction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sqlErr error
+		want   []string
+	}{
+		{"indexes built", nil, []string{"generalize", "indexes"}},
+		{"SQL failed", errors.New("generalization failed"), []string{"generalize"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db := &finalizationDB{generalizeTime: time.Second, generalizeErr: tc.sqlErr}
+				compactErr := errors.New("compaction failed")
+				start := time.Now()
+				err := finishImport(db, false, func() error {
+					time.Sleep(2 * time.Second)
+					return compactErr
+				})
+				// The virtual clock reads 1s on an early return, 3s for serial
+				// execution, and 2s when both phases overlap and are joined.
+				if elapsed := time.Since(start); elapsed != 2*time.Second {
+					t.Errorf("finalization took %s, want 2s", elapsed)
+				}
+				if !slices.Equal(db.steps, tc.want) {
+					t.Errorf("SQL steps: %v, want %v", db.steps, tc.want)
+				}
+				if !errors.Is(err, compactErr) || (tc.sqlErr != nil && !errors.Is(err, tc.sqlErr)) {
+					t.Fatalf("finalization error: %v", err)
+				}
+			})
+		})
+	}
+}
 
 func TestOverwriteCacheValidatesPbfHeader(t *testing.T) {
 	dir := t.TempDir()

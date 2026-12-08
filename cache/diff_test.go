@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jmhodges/levigo"
 	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/imposm3/cache/binary"
 	"github.com/omniscale/imposm3/element"
@@ -523,6 +525,62 @@ func TestRefIndexRejectsOldFormat(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "rebuild") {
 				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestCompactDiffCache(t *testing.T) {
+	dir := t.TempDir()
+	if err := CompactDiffCache(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("compacting missing indexes: %v", err)
+	}
+	c := NewDiffCache(dir)
+	if err := c.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	indexes := func() []*bunchRefCache {
+		return []*bunchRefCache{c.Coords.bunchRefCache, c.CoordsRel.bunchRefCache, c.Ways.bunchRefCache}
+	}
+	var parents []int64
+	for parent := range int64(128) {
+		parents = append(parents, parent)
+		for _, index := range indexes() {
+			// Each addition replaces the previous version of the same bunch.
+			if err := index.addRefs([]int64{1000, 1001}, parent); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// An ordinary reopen recovers the import logs into sorted tables.
+	if err := c.OpenExisting(); err != nil {
+		t.Fatal(err)
+	}
+	fullRange := []levigo.Range{{Start: []byte{0}, Limit: []byte{0xff}}}
+	var before []uint64
+	for _, index := range indexes() {
+		before = append(before, index.db.GetApproximateSizes(fullRange)[0])
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompactDiffCache(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.OpenExisting(); err != nil {
+		t.Fatal(err)
+	}
+	for i, index := range indexes() {
+		if after := index.db.GetApproximateSizes(fullRange)[0]; after == 0 || after >= before[i] {
+			t.Errorf("%s: table size before %d, after %d", index.path, before[i], after)
+		}
+		for _, id := range []int64{1000, 1001} {
+			if got := index.mustGetRefs(t, id); !slices.Equal(got, parents) {
+				t.Errorf("%s[%d]: got %v, want %v", index.path, id, got, parents)
 			}
 		}
 	}

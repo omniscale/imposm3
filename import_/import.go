@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/omniscale/go-osm/v3/state"
 	"github.com/omniscale/imposm3/cache"
@@ -248,32 +249,12 @@ func runImport(importOpts config.Import) (retErr error) {
 
 		writeFinished()
 
-		if db, ok := db.(database.Generalizer); ok {
-			if err := db.Generalize(); err != nil {
-				return err
-			}
-		} else {
-			return errors.New("database not generalizeable")
+		var compactIndexes func() error
+		if diffCache != nil {
+			compactIndexes = func() error { return cache.CompactDiffCache(baseOpts.CacheDir) }
 		}
-
-		// Optimize before creating indices.
-		if importOpts.Optimize {
-			if db, ok := db.(database.Optimizer); ok {
-				if err := db.Optimize(); err != nil {
-					return err
-				}
-			} else {
-				return errors.New("database not optimizable")
-			}
-		}
-
-		// Create indices in finisher.
-		if db, ok := db.(database.Finisher); ok {
-			if err := db.Finish(); err != nil {
-				return err
-			}
-		} else {
-			return errors.New("database not finishable")
+		if err := finishImport(db, importOpts.Optimize, compactIndexes); err != nil {
+			return err
 		}
 		importFinished()
 	}
@@ -320,6 +301,46 @@ func runImport(importOpts config.Import) (retErr error) {
 
 	step()
 	return nil
+}
+
+func finishImport(db database.DB, optimize bool, compactIndexes func() error) (err error) {
+	if compactIndexes != nil {
+		var worker sync.WaitGroup
+		var compactErr error
+		worker.Go(func() {
+			defer log.Step("Compacting reverse indexes")()
+			compactErr = compactIndexes()
+		})
+		defer func() {
+			worker.Wait()
+			err = errors.Join(err, compactErr)
+		}()
+	}
+
+	generalizer, ok := db.(database.Generalizer)
+	if !ok {
+		return errors.New("database not generalizeable")
+	}
+	if err := generalizer.Generalize(); err != nil {
+		return err
+	}
+
+	// Optimize before creating indices.
+	if optimize {
+		optimizer, ok := db.(database.Optimizer)
+		if !ok {
+			return errors.New("database not optimizable")
+		}
+		if err := optimizer.Optimize(); err != nil {
+			return err
+		}
+	}
+
+	finisher, ok := db.(database.Finisher)
+	if !ok {
+		return errors.New("database not finishable")
+	}
+	return finisher.Finish()
 }
 
 func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.Mapping, limiter *limit.Limiter) (*stats.ElementCounts, error) {

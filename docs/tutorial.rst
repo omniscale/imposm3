@@ -77,7 +77,7 @@ Writing
 
 The second step is the writing of OpenStreetMap features into the database. It reads the features from the cache from step one, builds all geometries and imports them into the according tables. It overwrites existing tables, :ref:`see below <production_tables>` for more information on how to update your database in production.
 
-After the import, it creates the generalized tables and indicies.
+After writing the data, Imposm creates the generalized tables and database indexes. With ``-write -diff``, it also reopens and compacts the three LevelDB reverse indexes in the background. The import waits for compaction to finish before deploying tables or reporting completion.
 
 Database connection
 ~~~~~~~~~~~~~~~~~~~

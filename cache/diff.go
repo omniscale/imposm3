@@ -101,6 +101,28 @@ func (c *DiffCache) OpenExisting() error {
 	return c.open(false)
 }
 
+// CompactDiffCache reopens the three closed reverse indexes after a bulk import.
+// On reopen LevelDB recovers the import log into tables that CompactRange can merge.
+func CompactDiffCache(dir string) (err error) {
+	c := NewDiffCache(dir)
+	if err := c.OpenExisting(); err != nil {
+		return fmt.Errorf("opening reverse indexes for compaction: %w", err)
+	}
+	defer func() { err = errors.Join(err, c.Close()) }()
+
+	batch := levigo.NewWriteBatch()
+	defer batch.Close()
+	for _, index := range []*bunchRefCache{c.Coords.bunchRefCache, c.CoordsRel.bunchRefCache, c.Ways.bunchRefCache} {
+		index.db.CompactRange(levigo.Range{})
+		// CompactRange has no error return. An empty write reports any
+		// background error LevelDB recorded while compacting this store.
+		if err := index.db.Write(index.wo, batch); err != nil {
+			return index.storeError("compacting", err)
+		}
+	}
+	return nil
+}
+
 func (c *DiffCache) open(createIfMissing bool) error {
 	opts := openOptions{createIfMissing: createIfMissing}
 	var err error
