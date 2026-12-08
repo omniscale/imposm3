@@ -136,23 +136,16 @@ func (d *Deleter) deleteRelation(id int64, deleteRefs bool, deleteMembers bool) 
 	}
 
 	if deleted && d.expireor != nil {
-		err := d.osmCache.Ways.FillMembers(elem.Members)
-		if err == cache.ErrNotFound {
-			d.fillMembersFromDeleted(elem.Members)
-		} else if err != nil {
+		if err := d.fillMembersForExpiry(elem.Members); err != nil {
 			return err
 		}
 		for _, m := range elem.Members {
 			if m.Way == nil {
 				continue
 			}
-			err := d.osmCache.Coords.FillWay(m.Way)
-			if err == cache.ErrNotFound {
-				d.fillWayFromDeleted(m.Way)
-			} else if err != nil {
+			if err := d.expireWay(m.Way, deletedPolygon); err != nil {
 				return err
 			}
-			expire.ExpireProjectedCoords(d.expireor, m.Way.Coords, 4326, deletedPolygon)
 		}
 	}
 	return nil
@@ -196,14 +189,7 @@ func (d *Deleter) deleteWay(id int64, deleteRefs bool) error {
 		}
 	}
 	if deleted && d.expireor != nil {
-		err := d.osmCache.Coords.FillWay(elem)
-		if err == cache.ErrNotFound {
-			d.fillWayFromDeleted(elem)
-		} else if err != nil {
-			return err
-		}
-
-		expire.ExpireProjectedCoords(d.expireor, elem.Coords, 4326, deletedPolygon)
+		return d.expireWay(elem, deletedPolygon)
 	}
 	return nil
 }
@@ -213,7 +199,6 @@ func (d *Deleter) deleteNode(id int64) error {
 	if err != nil {
 		if err == cache.ErrNotFound {
 			if elem, err := d.osmCache.Coords.GetCoord(id); err == nil {
-				// Cache from Coords for fillWayFromDeleted.
 				d.deletedNodes[id] = elem.Coord
 			} else if err != cache.ErrNotFound {
 				return err
@@ -223,7 +208,6 @@ func (d *Deleter) deleteNode(id int64) error {
 		return err
 	}
 
-	// Cache for fillWayFromDeleted.
 	d.deletedNodes[id] = elem.Coord
 
 	if elem.Tags == nil {
@@ -332,23 +316,56 @@ func (d *Deleter) Delete(delElem osm.Diff) error {
 	return nil
 }
 
-func (d *Deleter) fillWayFromDeleted(w *osm.Way) {
+func (d *Deleter) expireWay(w *osm.Way, polygon bool) error {
+	err := d.osmCache.Coords.FillWay(w)
+	if err == cache.ErrNotFound {
+		err = d.fillRemainingCoords(w)
+	}
+	if err != nil {
+		return err
+	}
+	expire.ExpireProjectedCoords(d.expireor, w.Coords, 4326, polygon)
+	return nil
+}
+
+// FillWay stops at the first missing node. Later refs can still be in the cache.
+func (d *Deleter) fillRemainingCoords(w *osm.Way) error {
 	for _, id := range w.Refs[len(w.Coords):] {
 		coord, ok := d.deletedNodes[id]
 		if !ok {
-			// Leave a gap for tile expiry. (0, 0) is a valid coordinate.
-			coord = osm.Coord{X: math.NaN(), Y: math.NaN()}
+			node, err := d.osmCache.Coords.GetCoord(id)
+			switch err {
+			case nil:
+				coord = node.Coord
+			case cache.ErrNotFound:
+				// Leave a gap for tile expiry. (0, 0) is a valid coordinate.
+				coord = osm.Coord{X: math.NaN(), Y: math.NaN()}
+			default:
+				return err
+			}
 		}
 		w.Coords = append(w.Coords, coord)
 	}
+	return nil
 }
 
-func (d *Deleter) fillMembersFromDeleted(members []osm.Member) {
-	for i, m := range members {
-		if m.Type == osm.WayMember && m.Way == nil {
-			if refs, ok := d.deletedWays[m.ID]; ok {
-				members[i].Way = &osm.Way{Element: osm.Element{ID: m.ID}, Refs: refs}
-			}
-		}
+func (d *Deleter) fillMembersForExpiry(members []osm.Member) error {
+	if err := d.osmCache.Ways.FillMembers(members); err != cache.ErrNotFound {
+		return err
 	}
+	for i, m := range members {
+		if m.Type != osm.WayMember || m.Way != nil {
+			continue
+		}
+		if refs := d.deletedWays[m.ID]; refs != nil {
+			members[i].Way = &osm.Way{Element: osm.Element{ID: m.ID}, Refs: refs}
+			continue
+		}
+		way, err := d.osmCache.Ways.GetWay(m.ID)
+		if err != nil && err != cache.ErrNotFound {
+			return err
+		}
+		members[i].Way = way
+	}
+	return nil
 }

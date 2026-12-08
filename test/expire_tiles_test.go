@@ -6,6 +6,7 @@ import (
 
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -61,22 +62,33 @@ func TestExpireTiles(t *testing.T) {
 	t.Run("Elements", func(t *testing.T) {
 		ts.assertRecords(t, []checkElem{
 			{"osm_roads", 20151, "motorway", nil},
-			{"osm_roads", 20251, "motorway", nil},
 			{"osm_roads", 20351, "motorway", nil},
 			{"osm_roads", 20651, "motorway", nil},
 
 			{"osm_buildings", -30191, "yes", nil},
-			{"osm_buildings", -30291, "yes", nil},
 			{"osm_buildings", -30391, "yes", nil},
 			{"osm_buildings", -30491, "yes", nil},
 		})
 	})
 
+	applyDeletes := func(t *testing.T, file string) {
+		t.Helper()
+		ts.assertRecords(t, []checkElem{
+			{"osm_roads", 20251, "motorway", nil},
+			{"osm_buildings", -30291, "yes", nil},
+		})
+		ts.updateOsm(t, file)
+		ts.assertRecords(t, []checkElem{
+			{"osm_roads", 20251, Missing, nil},
+			{"osm_buildings", -30291, Missing, nil},
+		})
+	}
 	t.Run("Update", func(t *testing.T) {
-		ts.updateOsm(t, "build/expire_tiles.osc.gz")
+		applyDeletes(t, "build/expire_tiles.osc.gz")
 	})
 
-	t.Run("CheckExpireFile", func(t *testing.T) {
+	readExpiredTiles := func(t *testing.T) map[tile]struct{} {
+		t.Helper()
 		files, err := filepath.Glob(filepath.Join(ts.config.expireTileDir, "*", "*.tiles"))
 		if err != nil {
 			t.Fatal(err)
@@ -86,8 +98,15 @@ func TestExpireTiles(t *testing.T) {
 		}
 		tiles, err := parseTileList(files[0])
 		if err != nil {
-			t.Error(err)
+			t.Fatal(err)
 		}
+		return tiles
+	}
+
+	roadTiles := []tile{{8283, 8100, 14}, {8284, 8100, 14}, {8285, 8100, 14}}
+	buildingTiles := []tile{{8283, 8055, 14}, {8285, 8055, 14}}
+	t.Run("CheckExpireFile", func(t *testing.T) {
+		tiles := readExpiredTiles(t)
 
 		for _, test := range []struct {
 			reason string
@@ -101,7 +120,7 @@ func TestExpireTiles(t *testing.T) {
 			{"modify node to unmapped (new)", []tile{{8373, 8146, 14}, {8374, 8146, 14}}, false},
 			{"delete node", []tile{{8282, 8146, 14}, {8283, 8146, 14}}, true},
 
-			{"delete way", []tile{{8283, 8100, 14}}, true},
+			{"delete first node before way", roadTiles, true},
 			{"modify way", []tile{{8237, 8100, 14}}, true},
 			{"modify way from node (old)", []tile{{8328, 8100, 14}}, true},
 			{"modify way from node (new)", []tile{{8328, 8283, 14}}, true},
@@ -110,7 +129,7 @@ func TestExpireTiles(t *testing.T) {
 			{"delete way including its nodes", []tile{{8465, 8100, 14}}, true},
 
 			{"modify relation", []tile{{8237, 8055, 14}}, true},
-			{"delete relation", []tile{{8283, 8055, 14}}, true},
+			{"delete first outer way before relation", buildingTiles, true},
 			{"modify relation from way", []tile{{8328, 8055, 14}}, true},
 			{"modify relation from nodes (old)", []tile{{8374, 8055, 14}}, true},
 			{"modify relation from nodes (new)", []tile{{8374, 8328, 14}}, true},
@@ -166,6 +185,24 @@ func TestExpireTiles(t *testing.T) {
 		}
 		for tile := range tiles {
 			t.Errorf("unexpected tile expired: %v", tile)
+		}
+	})
+
+	t.Run("DeleteParentsFirst", func(t *testing.T) {
+		// Replay just the two deletions in the opposite order from the same initial data.
+		ts.importOsm(t)
+		ts.deployOsm(t)
+		ts.config.expireTileDir = t.TempDir()
+		applyDeletes(t, "build/expire_tiles_delete_parents_first.osc.gz")
+		tiles := readExpiredTiles(t)
+		for _, want := range slices.Concat(roadTiles, buildingTiles) {
+			if _, ok := tiles[want]; !ok {
+				t.Errorf("missing expire tile %v", want)
+			}
+			delete(tiles, want)
+		}
+		if len(tiles) != 0 {
+			t.Errorf("unexpected expire tiles: %v", tiles)
 		}
 	})
 

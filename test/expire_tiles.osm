@@ -30,7 +30,7 @@
 
   <!-- delete way -->
   <node id="20201" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.0001" lat="2" />
-  <node id="20202" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.0002" lat="2" />
+  <node id="20202" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.05" lat="2" />
   <way id="20251" version="1" timestamp="2011-11-11T00:11:11Z">
     <nd ref="20201"/>
     <nd ref="20202"/>
@@ -91,8 +91,18 @@
     <nd ref="30204"/>
     <nd ref="30201"/>
   </way>
+  <node id="30205" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.05" lat="3" />
+  <node id="30206" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.051" lat="3" />
+  <node id="30207" version="1" timestamp="2011-11-11T00:11:11Z" lon="2.05" lat="3.001" />
+  <way id="30252" version="1" timestamp="2011-11-11T00:11:11Z">
+    <nd ref="30205"/>
+    <nd ref="30206"/>
+    <nd ref="30207"/>
+    <nd ref="30205"/>
+  </way>
   <relation id="30291" version="1" timestamp="2011-11-11T00:11:11Z">
     <member type="way" ref="30251" role="outer"/>
+    <member type="way" ref="30252" role="outer"/>
     <tag k="building" v="yes"/>
     <tag k="type" v="multipolygon"/>
   </relation>

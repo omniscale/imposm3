@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<osmChange version="0.6">
+  <delete>
+    <way id="20251" version="2"/>
+    <node id="20201" version="2"/>
+    <relation id="30291" version="2"/>
+    <way id="30251" version="2"/>
+  </delete>
+</osmChange>

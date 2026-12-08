@@ -37,9 +37,10 @@
     </way>
   </modify>
 
-  <!-- delete way -->
+  <!-- delete the first node before its way, leaving the second node in the cache -->
   <delete>
-    <way id="20251" version="1" timestamp="2011-11-11T00:11:11Z" />
+    <node id="20201" version="2"/>
+    <way id="20251" version="2" timestamp="2011-11-11T00:11:11Z" />
   </delete>
 
   <!-- modify way from node -->
@@ -87,11 +88,12 @@
     </relation>
   </modify>
 
-  <!-- delete relation -->
+  <!-- delete the first outer way before its relation, leaving the second way in the cache -->
   <delete>
-    <way id="30251" version="1" timestamp="2011-11-11T00:11:11Z" />
-    <relation id="30291" version="1" timestamp="2011-11-11T00:11:11Z">
+    <way id="30251" version="2" timestamp="2011-11-11T00:11:11Z" />
+    <relation id="30291" version="2" timestamp="2011-11-11T00:11:11Z">
       <member type="way" ref="30251" role="outer"/>
+      <member type="way" ref="30252" role="outer"/>
       <tag k="building" v="true"/>
       <tag k="type" v="multipolygon"/>
     </relation>
