@@ -17,47 +17,51 @@ func (b IDBunch) supportsBitmap() bool {
 	return b.FirstID >= 0 && (b.Size == 32 || b.Size == 64)
 }
 
-// Write the delta header first so sparse, duplicate or out-of-order IDs can
-// retain their exact representation. The payload is common to both formats.
-func (b IDBunch) appendIDs(buf []byte, count int, idAt func(int) int64) ([]byte, uint64) {
+func (b IDBunch) appendIDs(buf []byte, count int, idAt func(int) int64) []byte {
+	if mask := b.idBitmap(count, idAt); mask != 0 {
+		buf = append(buf, 0)
+		if b.Size == 32 {
+			return binary.LittleEndian.AppendUint32(buf, uint32(mask))
+		}
+		return binary.LittleEndian.AppendUint64(buf, mask)
+	}
+
 	buf = binary.AppendUvarint(buf, uint64(count))
-	canPack := b.supportsBitmap() && int64(count) <= b.Size
 	var last int64
-	var mask uint64
 	for i := range count {
 		id := idAt(i)
 		buf = binary.AppendVarint(buf, id-last)
-		if canPack {
-			if id < b.FirstID || id-b.FirstID >= b.Size || (i > 0 && id <= last) {
-				canPack = false
-			} else {
-				mask |= uint64(1) << uint(id-b.FirstID)
-			}
-		}
 		last = id
 	}
-	if !canPack {
-		mask = 0
-	}
-	return buf, mask
+	return buf
 }
 
-func (b IDBunch) packBitmap(buf []byte, idsEnd int, mask uint64) []byte {
-	if mask == 0 {
-		return buf
+// idBitmap returns a mask only when it preserves the ID order and gives a
+// strictly shorter header. Decide before writing the coordinate or ref payload.
+func (b IDBunch) idBitmap(count int, idAt func(int) int64) uint64 {
+	if !b.supportsBitmap() || count == 0 || int64(count) > b.Size {
+		return 0
 	}
-	headerSize := 1 + int(b.Size/8)
-	if headerSize >= idsEnd {
-		return buf
+	maskBytes := int(b.Size / 8)
+	if count <= maskBytes {
+		// In a sorted 32- or 64-ID bunch the count and every gap after the
+		// first ID take one byte. Only the first ID's varint length varies.
+		var first [binary.MaxVarintLen64]byte
+		if count+binary.PutVarint(first[:], idAt(0)) <= 1+maskBytes {
+			return 0
+		}
 	}
-	buf[0] = 0
-	if b.Size == 32 {
-		binary.LittleEndian.PutUint32(buf[1:], uint32(mask))
-	} else {
-		binary.LittleEndian.PutUint64(buf[1:], mask)
+	last := int64(-1)
+	var mask uint64
+	for i := range count {
+		id := idAt(i)
+		if id <= last || id < b.FirstID || id-b.FirstID >= b.Size {
+			return 0
+		}
+		mask |= uint64(1) << uint(id-b.FirstID)
+		last = id
 	}
-	n := copy(buf[headerSize:], buf[idsEnd:])
-	return buf[:headerSize+n]
+	return mask
 }
 
 func (b IDBunch) readHeader(buf []byte, minBytesPerEntry int) (count int, mask uint64, body []byte, err error) {

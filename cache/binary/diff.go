@@ -17,8 +17,7 @@ func MarshalIDRefsBunch2(idRefs []element.IDRefs, buf []byte) []byte {
 
 func (b IDBunch) MarshalRefs(idRefs []element.IDRefs, buf []byte) []byte {
 	buf = slices.Grow(buf[:0], len(idRefs)*11+binary.MaxVarintLen64)
-	buf, mask := b.appendIDs(buf, len(idRefs), func(i int) int64 { return idRefs[i].ID })
-	idsEnd := len(buf)
+	buf = b.appendIDs(buf, len(idRefs), func(i int) int64 { return idRefs[i].ID })
 	for _, entry := range idRefs {
 		buf = binary.AppendUvarint(buf, uint64(len(entry.Refs)))
 	}
@@ -29,7 +28,7 @@ func (b IDBunch) MarshalRefs(idRefs []element.IDRefs, buf []byte) []byte {
 			lastRef = ref
 		}
 	}
-	return b.packBitmap(buf, idsEnd, mask)
+	return buf
 }
 
 func UnmarshalIDRefsBunch(buf []byte) []element.IDRefs {

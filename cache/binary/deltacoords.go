@@ -20,8 +20,7 @@ func MarshalDeltaNodes(nodes []CoordEntry, buf []byte) []byte {
 
 func (b IDBunch) MarshalCoords(nodes []CoordEntry, buf []byte) []byte {
 	buf = slices.Grow(buf[:0], len(nodes)*12+binary.MaxVarintLen64)
-	buf, mask := b.appendIDs(buf, len(nodes), func(i int) int64 { return nodes[i].ID })
-	idsEnd := len(buf)
+	buf = b.appendIDs(buf, len(nodes), func(i int) int64 { return nodes[i].ID })
 	var lastLong, lastLat int64
 	for _, node := range nodes {
 		long := int64(CoordToInt(node.X))
@@ -33,7 +32,7 @@ func (b IDBunch) MarshalCoords(nodes []CoordEntry, buf []byte) []byte {
 		buf = binary.AppendVarint(buf, lat-lastLat)
 		lastLat = lat
 	}
-	return b.packBitmap(buf, idsEnd, mask)
+	return buf
 }
 
 var errVarInt = errors.New("invalid or truncated varint data")

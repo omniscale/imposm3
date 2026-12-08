@@ -3,6 +3,7 @@ package binary
 import (
 	"bytes"
 	"encoding/hex"
+	"math"
 	"slices"
 	"testing"
 
@@ -49,6 +50,39 @@ func TestCoordinateBitmap(t *testing.T) {
 		if got := bunch.MarshalCoords(entries, nil); !bytes.Equal(got, MarshalDeltaNodes(entries, nil)) {
 			t.Fatalf("unexpected bitmap for %v", ids)
 		}
+	}
+}
+
+func TestCoordinateHeaderChoice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		bunch  IDBunch
+		ids    []int64
+		header string
+	}{
+		{"empty", IDBunch{0, 32}, nil, "00"},
+		{"32-slot tie", IDBunch{32, 32}, []int64{32, 33, 34, 35}, "0440020202"},
+		{"singleton tie", IDBunch{1<<27 - 32, 32}, []int64{1<<27 - 1}, "01feffff7f"},
+		{"singleton bitmap", IDBunch{1 << 27, 32}, []int64{1 << 27}, "0001000000"},
+		{"64-slot tie", IDBunch{0, 64}, []int64{0, 1, 2, 3, 4, 5, 6, 63}, "080002020202020272"},
+		{"64-slot bitmap", IDBunch{0, 64}, []int64{0, 1, 2, 3, 4, 5, 6, 7, 63}, "00ff00000000000080"},
+		{"maximum ID", IDBunch{math.MaxInt64 - 63, 64}, []int64{math.MaxInt64}, "000000000000000080"},
+		{"custom bunch size", IDBunch{1 << 27, 16}, []int64{1 << 27}, "018080808001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header, err := hex.DecodeString(tc.header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			coords := make([]CoordEntry, len(tc.ids))
+			for i, id := range tc.ids {
+				coords[i] = CoordEntry{ID: id, Coord: osm.Coord{X: -180, Y: -180}}
+			}
+			want := append(header, make([]byte, 2*len(coords))...)
+			if got := tc.bunch.MarshalCoords(coords, nil); !bytes.Equal(got, want) {
+				t.Fatalf("encoded coordinates = %x, want %x", got, want)
+			}
+		})
 	}
 }
 
