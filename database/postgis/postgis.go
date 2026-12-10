@@ -261,38 +261,53 @@ func (pg *PostGIS) GeneralizeUpdates() error {
 func (pg *PostGIS) Generalize() error {
 	defer log.Step("Creating generalized tables")()
 
-	worker := max(int(runtime.GOMAXPROCS(0)), 1)
-	// Build each level in parallel once its source tables are available.
-	created := make(map[*GeneralizedTableSpec]bool)
-	for len(created) < len(pg.GeneralizedTables) {
-		var ready []*GeneralizedTableSpec
-		for _, table := range pg.GeneralizedTables {
-			if !created[table] && (table.SourceGeneralized == nil || created[table.SourceGeneralized]) {
-				ready = append(ready, table)
+	return pg.generalizeTables(runtime.GOMAXPROCS(0), pg.generalizeTable)
+}
+
+func (pg *PostGIS) generalizeTables(workers int, build func(*GeneralizedTableSpec) error) error {
+	total := len(pg.GeneralizedTables)
+	p := newWorkerPool(min(workers, total), total)
+	// In-flight builds can report completion even if another build fails.
+	finished := make(chan *GeneralizedTableSpec, total)
+	scheduled := 0
+	schedule := func(table *GeneralizedTableSpec) {
+		scheduled++
+		p.in <- func() error {
+			if err := build(table); err != nil {
+				return errors.Wrapf(err, "creating generalized table %s", table.FullName)
 			}
-		}
-		if len(ready) == 0 {
-			return errors.New("cyclic generalized table sources")
-		}
-		p := newWorkerPool(worker, len(ready))
-		for _, table := range ready {
-			p.in <- func() error {
-				return errors.Wrapf(pg.generalizeTable(table), "creating generalized table %s", table.FullName)
-			}
-		}
-		if err := p.wait(); err != nil {
-			return err
-		}
-		for _, table := range ready {
-			created[table] = true
+			finished <- table
+			return nil
 		}
 	}
-	return nil
+	for _, table := range pg.GeneralizedTables {
+		if table.SourceGeneralized == nil {
+			schedule(table)
+		}
+	}
+	for completed := 0; completed < scheduled; completed++ {
+		select {
+		case table := <-finished:
+			for _, child := range table.Generalizations {
+				schedule(child)
+			}
+		case <-p.ctx.Done():
+			return p.wait()
+		}
+	}
+	if scheduled != total {
+		p.fail(errors.New("cyclic generalized table sources"))
+	}
+	return p.wait()
 }
 
 func (pg *PostGIS) generalizeTable(table *GeneralizedTableSpec) error {
+	sourceTable := table.Source.FullName
+	if table.SourceGeneralized != nil {
+		sourceTable = table.SourceGeneralized.FullName
+	}
 	defer log.Step(fmt.Sprintf("Generalizing %s into %s",
-		table.Source.FullName, table.FullName))()
+		sourceTable, table.FullName))()
 
 	tx, err := pg.Db.Begin()
 	if err != nil {
@@ -316,12 +331,6 @@ func (pg *PostGIS) generalizeTable(table *GeneralizedTableSpec) error {
 
 	columnSQL := strings.Join(cols, ",\n")
 
-	var sourceTable string
-	if table.SourceGeneralized != nil {
-		sourceTable = table.SourceGeneralized.FullName
-	} else {
-		sourceTable = table.Source.FullName
-	}
 	sql := fmt.Sprintf(`CREATE TABLE "%s"."%s" AS (SELECT %s FROM "%s"."%s"%s)`,
 		pg.Config.ImportSchema, table.FullName, columnSQL, pg.Config.ImportSchema,
 		sourceTable, where)
@@ -649,7 +658,7 @@ func (pg *PostGIS) prepareGeneralizedTableSources() error {
 func (pg *PostGIS) prepareGeneralizations() {
 	for _, table := range pg.GeneralizedTables {
 		table.Source.Generalizations = append(table.Source.Generalizations, table)
-		if source, ok := pg.GeneralizedTables[table.SourceName]; ok {
+		if source := table.SourceGeneralized; source != nil {
 			source.Generalizations = append(source.Generalizations, table)
 		}
 	}
