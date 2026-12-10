@@ -1,4 +1,4 @@
-.PHONY: test all build clean test test-system test-unit update_version docs
+.PHONY: test all build clean test test-system test-unit fuzz update_version docs
 
 PROTOFILES=$(shell find . -name \*.proto | grep -v vendor/ )
 PBGOFILES=$(patsubst %.proto,%.pb.go,$(PROTOFILES))
@@ -51,6 +51,15 @@ test-unit: system-test-files
 
 test-system: system-test-files
 	$(GO) test $(GOTAGS) -parallel 4 ./test
+
+fuzz:
+	@set -e; \
+	listing=$$($(GO) test $(GOTAGS) -list '^Fuzz' ./cache/binary); \
+	targets=$$(printf '%s\n' "$$listing" | grep '^Fuzz'); \
+	for target in $$targets; do \
+		echo "Fuzzing $$target"; \
+		$(GO) test $(GOTAGS) -run='^$$' -fuzz="^$$target$$" -fuzztime=1m -parallel 4 ./cache/binary; \
+	done
 
 system-test-files:
 	(cd test && make files)

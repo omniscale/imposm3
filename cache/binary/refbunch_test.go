@@ -3,7 +3,6 @@ package binary
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 	"maps"
 	"math"
 	"slices"
@@ -18,6 +17,11 @@ func equalRefRows(a, b []element.IDRefs) bool {
 	})
 }
 
+// One group per parent in the coords_index fixture.
+const luxembourgRefBunch = "\xc6\xc0\xed\xdf\x06\x0c" +
+	"\xd9\xaf\xd1\x13\x48\x02\x04\x0b\x0c" +
+	"\x86\x96\x99\xc2\x01\x47\x04\x0b\x0c"
+
 func TestRefBunchLuxembourg(t *testing.T) {
 	// Actual coords_index bunch. Slots 2, 4, 11 and 12 share three ways.
 	// The first way covers slot 12. The other two use explicit slot lists.
@@ -28,10 +32,7 @@ func TestRefBunchLuxembourg(t *testing.T) {
 		{ID: 8048502283, Refs: []int64{b, c}},
 		{ID: 8048502284, Refs: []int64{a, b, c}},
 	}
-	wire, err := hex.DecodeString("c6c0eddf060cd9afd1134802040b0c869699c20147040b0c")
-	if err != nil {
-		t.Fatal(err)
-	}
+	wire := []byte(luxembourgRefBunch)
 	const key = 125757848
 	var enc RefBunchEncoder
 	if got := enc.Marshal(key, rows, nil); !bytes.Equal(got, wire) {
@@ -196,9 +197,21 @@ func TestRefBunchRejectsMalformed(t *testing.T) {
 }
 
 func FuzzRefBunchRoundTrip(f *testing.F) {
+	const omitSharedParent = 1 << 6 // the low six bits select the source slot
 	f.Add(int64(0), int64(-1), []byte{})
 	f.Add(int64(math.MinInt64), int64(math.MaxInt64), bytes.Repeat([]byte{0xff}, 18))
 	f.Add(int64(math.MaxInt64), int64(100), []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 63})
+	// Three overlapping parents, each with a different slot encoding.
+	var edges []byte
+	for slot := range 64 {
+		for parent, mask := range []uint64{0xff, 0x5555555555555555, ^uint64(1 << 32)} {
+			if mask&(uint64(1)<<slot) != 0 {
+				edges = append(edges, byte(slot)|omitSharedParent)
+				edges = binary.LittleEndian.AppendUint64(edges, uint64(parent))
+			}
+		}
+	}
+	f.Add(int64(64), int64(-1), edges)
 	f.Fuzz(func(t *testing.T, source, first int64, edges []byte) {
 		key := RefBunchID(source)
 		base := key << 6
@@ -212,12 +225,17 @@ func FuzzRefBunchRoundTrip(f *testing.F) {
 			if len(edges) >= 9 {
 				parent = int64(binary.LittleEndian.Uint64(edges[1:]))
 			}
-			edges = edges[min(9, len(edges)):]
-			rows = append(rows, element.IDRefs{ID: id, Refs: []int64{parent, first, parent}})
 			if model[id] == nil {
 				model[id] = make(map[int64]bool)
 			}
-			model[id][parent], model[id][first] = true, true
+			model[id][parent] = true
+			refs := []int64{parent, parent}
+			if edges[0]&omitSharedParent == 0 {
+				refs = append(refs, first)
+				model[id][first] = true
+			}
+			rows = append(rows, element.IDRefs{ID: id, Refs: refs})
+			edges = edges[min(9, len(edges)):]
 		}
 		var want []element.IDRefs
 		for _, id := range slices.Sorted(maps.Keys(model)) {
@@ -238,6 +256,10 @@ func FuzzRefBunchRoundTrip(f *testing.F) {
 func FuzzUnmarshalRefBunch(f *testing.F) {
 	f.Add([]byte{2, 63, 1, slotsFull})
 	f.Add([]byte{0xff, 0xff})
+	f.Add([]byte(luxembourgRefBunch))
+	f.Add([]byte{2, slotsSpan, 0, 7})
+	f.Add(binary.LittleEndian.AppendUint64([]byte{2, slotsBitmap}, 0x5555555555555555))
+	f.Add([]byte{2, slotsMissing + 1, 32})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		rows, err := UnmarshalRefBunch(0, data, nil)
 		if err != nil {
