@@ -259,13 +259,9 @@ func runImport(importOpts config.Import) (retErr error) {
 		importFinished()
 	}
 
-	if importOpts.Optimize && !importOpts.Write { // Optimize already called in Write.
-		if db, ok := db.(database.Optimizer); ok {
-			if err := db.Optimize(); err != nil {
-				return err
-			}
-		} else {
-			return errors.New("database not optimizable")
+	if importOpts.Optimize && !importOpts.Write {
+		if err := db.Optimize(); err != nil {
+			return err
 		}
 	}
 
@@ -317,30 +313,7 @@ func finishImport(db database.DB, optimize bool, compactIndexes func() error) (e
 		}()
 	}
 
-	generalizer, ok := db.(database.Generalizer)
-	if !ok {
-		return errors.New("database not generalizeable")
-	}
-	if err := generalizer.Generalize(); err != nil {
-		return err
-	}
-
-	// Optimize before creating indices.
-	if optimize {
-		optimizer, ok := db.(database.Optimizer)
-		if !ok {
-			return errors.New("database not optimizable")
-		}
-		if err := optimizer.Optimize(); err != nil {
-			return err
-		}
-	}
-
-	finisher, ok := db.(database.Finisher)
-	if !ok {
-		return errors.New("database not finishable")
-	}
-	return finisher.Finish()
+	return db.FinalizeImport(optimize)
 }
 
 func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.Mapping, limiter *limit.Limiter) (*stats.ElementCounts, error) {

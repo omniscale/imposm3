@@ -185,6 +185,13 @@ func (spec *GeneralizedTableSpec) DeleteSQL() string {
 	)
 }
 
+func (spec *GeneralizedTableSpec) sourceTableName() string {
+	if spec.SourceGeneralized != nil {
+		return spec.SourceGeneralized.FullName
+	}
+	return spec.Source.FullName
+}
+
 func (spec *GeneralizedTableSpec) InsertSQL() string {
 	var idColumnName string
 	for _, col := range spec.Source.Columns {
@@ -208,16 +215,10 @@ func (spec *GeneralizedTableSpec) InsertSQL() string {
 		where += " AND (" + spec.Where + ")"
 	}
 
-	var sourceTable string
-	if spec.SourceGeneralized != nil {
-		sourceTable = spec.SourceGeneralized.FullName
-	} else {
-		sourceTable = spec.Source.FullName
-	}
 	columnSQL := strings.Join(cols, ",\n")
 	sql := fmt.Sprintf(`INSERT INTO "%s"."%s" (SELECT %s FROM "%s"."%s"%s)`,
 		spec.Schema, spec.FullName, columnSQL, spec.Source.Schema,
-		sourceTable, where)
+		spec.sourceTableName(), where)
 	return sql
 
 }

@@ -77,7 +77,9 @@ Writing
 
 The second step is the writing of OpenStreetMap features into the database. It reads the features from the cache from step one, builds all geometries and imports them into the according tables. It overwrites existing tables, :ref:`see below <production_tables>` for more information on how to update your database in production.
 
-After writing the data, Imposm creates the generalized tables and database indexes. With ``-write -diff``, it also reopens and compacts the three LevelDB reverse indexes in the background. The import waits for compaction to finish before deploying tables or reporting completion.
+After writing the data, Imposm builds generalized tables and database indexes in parallel, running up to ``GOMAXPROCS`` database jobs at once. Each generalized table becomes available for indexing and further generalization as soon as it commits. With ``-optimize``, Imposm clusters each table after its direct generalizations have finished and then builds its remaining indexes.
+
+With ``-write -diff``, Imposm also reopens and compacts the three LevelDB reverse indexes in the background. The import waits for compaction to finish before deploying tables or reporting completion.
 
 Database connection
 ~~~~~~~~~~~~~~~~~~~
@@ -157,7 +159,9 @@ And here is it in use::
 Optimize
 --------
 
-This step is optional and it does some optimization on the created tables. It clusters each table based on the spatial index and does a vacuum analyze on the database. The optimizations only work with the import tables, but not the production tables (:ref:`see below <production_tables>`).
+With ``-optimize``, Imposm visits every mapped base and generalized table in the :ref:`import schema <production_tables>`. For tables with a geometry column, it creates a B-tree index on the GeoHash of the geometry's bounding box in WGS 84 and uses ``CLUSTER`` to put the rows in that index order. It runs ``ANALYZE`` on every table.
+
+During both standalone ``-optimize`` and combined ``-write -optimize``, if more jobs are ready than there are free workers, Imposm starts jobs on the largest tables first. It uses PostgreSQL's table sizes, including out-of-line geometry data. A generalization is ranked by the size of its direct source. Once a generalized table is built, jobs that read it can compete for the next free worker using its own size.
 
 ::
 

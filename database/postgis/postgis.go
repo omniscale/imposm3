@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -173,38 +172,16 @@ func (pg *PostGIS) Init() error {
 	return nil
 }
 
-// Finish creates spatial indices on all tables.
-func (pg *PostGIS) Finish() error {
-	defer log.Step("Creating geometry indices")()
-
-	worker := max(int(runtime.GOMAXPROCS(0)), 1)
-
-	p := newWorkerPool(worker, len(pg.Tables)+len(pg.GeneralizedTables))
-	for _, tbl := range pg.Tables {
-		tableName := tbl.FullName
-		table := tbl
-		p.in <- func() error {
-			return createIndex(pg, tableName, table.Columns, false)
-		}
+func (pg *PostGIS) indexJobs(tableName string, columns []ColumnSpec, generalizedTable bool) []func() error {
+	var jobs []func() error
+	add := func(description, sql string) {
+		jobs = append(jobs, func() error {
+			defer log.Step(description)()
+			_, err := pg.Db.Exec(sql)
+			return errors.Wrapf(err, "creating index on %s", tableName)
+		})
 	}
 
-	for _, tbl := range pg.GeneralizedTables {
-		tableName := tbl.FullName
-		table := tbl
-		p.in <- func() error {
-			return createIndex(pg, tableName, table.Source.Columns, true)
-		}
-	}
-
-	err := p.wait()
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalizedTable bool) error {
 	foundIDCol := false
 	for _, cs := range columns {
 		if cs.Name == "id" {
@@ -216,12 +193,7 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 		if col.Type.Name() == "GEOMETRY" {
 			sql := fmt.Sprintf(`CREATE INDEX "%s_geom" ON "%s"."%s" USING GIST ("%s")`,
 				tableName, pg.Config.ImportSchema, tableName, col.Name)
-			step := log.Step(fmt.Sprintf("Creating geometry index on %s", tableName))
-			_, err := pg.Db.Exec(sql)
-			step()
-			if err != nil {
-				return errors.Wrapf(err, "creating index on %s", tableName)
-			}
+			add(fmt.Sprintf("Creating geometry index on %s", tableName), sql)
 		}
 		if col.FieldType.Name == "id" && (foundIDCol || generalizedTable) {
 			// Create index for OSM ID required for diff updates, but only if
@@ -231,15 +203,10 @@ func createIndex(pg *PostGIS, tableName string, columns []ColumnSpec, generalize
 			// Generalized tables also do not have a PRIMARY KEY.
 			sql := fmt.Sprintf(`CREATE INDEX "%s_%s_idx" ON "%s"."%s" USING BTREE ("%s")`,
 				tableName, col.Name, pg.Config.ImportSchema, tableName, col.Name)
-			step := log.Step(fmt.Sprintf("Creating OSM ID index on %s", tableName))
-			_, err := pg.Db.Exec(sql)
-			step()
-			if err != nil {
-				return errors.Wrapf(err, "creating index on %s", tableName)
-			}
+			add(fmt.Sprintf("Creating OSM ID index on %s", tableName), sql)
 		}
 	}
-	return nil
+	return jobs
 }
 
 func (pg *PostGIS) GeneralizeUpdates() error {
@@ -258,54 +225,8 @@ func (pg *PostGIS) GeneralizeUpdates() error {
 	return nil
 }
 
-func (pg *PostGIS) Generalize() error {
-	defer log.Step("Creating generalized tables")()
-
-	return pg.generalizeTables(runtime.GOMAXPROCS(0), pg.generalizeTable)
-}
-
-func (pg *PostGIS) generalizeTables(workers int, build func(*GeneralizedTableSpec) error) error {
-	total := len(pg.GeneralizedTables)
-	p := newWorkerPool(min(workers, total), total)
-	// In-flight builds can report completion even if another build fails.
-	finished := make(chan *GeneralizedTableSpec, total)
-	scheduled := 0
-	schedule := func(table *GeneralizedTableSpec) {
-		scheduled++
-		p.in <- func() error {
-			if err := build(table); err != nil {
-				return errors.Wrapf(err, "creating generalized table %s", table.FullName)
-			}
-			finished <- table
-			return nil
-		}
-	}
-	for _, table := range pg.GeneralizedTables {
-		if table.SourceGeneralized == nil {
-			schedule(table)
-		}
-	}
-	for completed := 0; completed < scheduled; completed++ {
-		select {
-		case table := <-finished:
-			for _, child := range table.Generalizations {
-				schedule(child)
-			}
-		case <-p.ctx.Done():
-			return p.wait()
-		}
-	}
-	if scheduled != total {
-		p.fail(errors.New("cyclic generalized table sources"))
-	}
-	return p.wait()
-}
-
 func (pg *PostGIS) generalizeTable(table *GeneralizedTableSpec) error {
-	sourceTable := table.Source.FullName
-	if table.SourceGeneralized != nil {
-		sourceTable = table.SourceGeneralized.FullName
-	}
+	sourceTable := table.sourceTableName()
 	defer log.Step(fmt.Sprintf("Generalizing %s into %s",
 		sourceTable, table.FullName))()
 
@@ -348,38 +269,7 @@ func (pg *PostGIS) generalizeTable(table *GeneralizedTableSpec) error {
 	return nil
 }
 
-// Optimize clusters tables on new GeoHash index.
-func (pg *PostGIS) Optimize() error {
-	defer log.Step("Clustering on geometry")()
-
-	worker := max(int(runtime.GOMAXPROCS(0)), 1)
-
-	p := newWorkerPool(worker, len(pg.Tables)+len(pg.GeneralizedTables))
-
-	for _, tbl := range pg.Tables {
-		tableName := tbl.FullName
-		table := tbl
-		p.in <- func() error {
-			return clusterTable(pg, tableName, table.Srid, table.Columns)
-		}
-	}
-	for _, tbl := range pg.GeneralizedTables {
-		tableName := tbl.FullName
-		table := tbl
-		p.in <- func() error {
-			return clusterTable(pg, tableName, table.Source.Srid, table.Source.Columns)
-		}
-	}
-
-	err := p.wait()
-	if err != nil {
-		return errors.Wrap(err, "optimizing database")
-	}
-
-	return nil
-}
-
-func clusterTable(pg *PostGIS, tableName string, srid int, columns []ColumnSpec) error {
+func (pg *PostGIS) clusterTable(tableName string, srid int, columns []ColumnSpec) error {
 	for _, col := range columns {
 		if col.Type.Name() == "GEOMETRY" {
 			step := log.Step(fmt.Sprintf("Indexing %q on geohash", tableName))
@@ -608,7 +498,6 @@ func New(conf database.Config, m *config.Mapping) (database.DB, error) {
 	if err := db.prepareGeneralizedTableSources(); err != nil {
 		return nil, errors.Wrap(err, "preparing generalized table sources")
 	}
-	db.prepareGeneralizations()
 
 	db.Db = stdlib.OpenDB(*db.connConfig, stdlib.OptionAfterConnect(func(ctx context.Context, conn *pgx.Conn) error {
 		if err := registerPostGISTypes(ctx, conn); err != nil {
@@ -625,43 +514,34 @@ func New(conf database.Config, m *config.Mapping) (database.DB, error) {
 	return db, nil
 }
 
-// prepareGeneralizedTableSources checks if all generalized table have an
-// existing source and sets .Source to the original source (works even
-// when source is allready generalized).
+// Resolve each table's direct source for imports and its base table for diff updates.
 func (pg *PostGIS) prepareGeneralizedTableSources() error {
+	var ready []*GeneralizedTableSpec
 	for name, table := range pg.GeneralizedTables {
 		if source, ok := pg.Tables[table.SourceName]; ok {
 			table.Source = source
+			ready = append(ready, table)
 		} else if source, ok := pg.GeneralizedTables[table.SourceName]; ok {
 			table.SourceGeneralized = source
+			source.Generalizations = append(source.Generalizations, table)
 		} else {
 			return errors.Errorf("missing source %q for generalized table %q",
 				table.SourceName, name)
 		}
 	}
 
-	// set source table until all generalized tables have a source
-	for filled := true; filled; {
-		filled = false
-		for _, table := range pg.GeneralizedTables {
-			if table.Source == nil {
-				if source, ok := pg.GeneralizedTables[table.SourceName]; ok && source.Source != nil {
-					table.Source = source.Source
-				}
-				filled = true
-			}
+	for i := 0; i < len(ready); i++ {
+		table := ready[i]
+		table.Source.Generalizations = append(table.Source.Generalizations, table)
+		for _, child := range table.Generalizations {
+			child.Source = table.Source
+			ready = append(ready, child)
 		}
+	}
+	if len(ready) != len(pg.GeneralizedTables) {
+		return errors.New("cyclic generalized table sources")
 	}
 	return nil
-}
-
-func (pg *PostGIS) prepareGeneralizations() {
-	for _, table := range pg.GeneralizedTables {
-		table.Source.Generalizations = append(table.Source.Generalizations, table)
-		if source := table.SourceGeneralized; source != nil {
-			source.Generalizations = append(source.Generalizations, table)
-		}
-	}
 }
 
 func init() {

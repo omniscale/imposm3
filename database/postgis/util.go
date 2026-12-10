@@ -1,11 +1,9 @@
 package postgis
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"sync"
 )
 
 func tableExists(tx *sql.Tx, schema, table string) (bool, error) {
@@ -47,41 +45,4 @@ func rollbackIfTx(tx **sql.Tx) error {
 		}
 	}
 	return nil
-}
-
-// workerPool runs functions in n (worker) parallel goroutines.
-// wait will return the first error or nil when all functions
-// returned succesfull.
-type workerPool struct {
-	in   chan func() error
-	ctx  context.Context
-	fail context.CancelCauseFunc
-	wg   sync.WaitGroup
-}
-
-func newWorkerPool(worker, tasks int) *workerPool {
-	ctx, fail := context.WithCancelCause(context.Background())
-	p := &workerPool{in: make(chan func() error, tasks), ctx: ctx, fail: fail}
-	for range worker {
-		p.wg.Go(func() {
-			for f := range p.in {
-				if p.ctx.Err() != nil {
-					return
-				}
-				if err := f(); err != nil {
-					p.fail(err)
-					return
-				}
-			}
-		})
-	}
-	return p
-}
-
-func (p *workerPool) wait() error {
-	close(p.in)
-	p.wg.Wait()
-	err := context.Cause(p.ctx)
-	p.fail(nil)
-	return err
 }

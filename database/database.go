@@ -23,6 +23,8 @@ type DB interface {
 	End() error
 	Abort() error
 	Init() error
+	FinalizeImport(optimize bool) error
+	Optimize() error
 	Close() error
 	Inserter
 }
@@ -46,30 +48,15 @@ type Deployer interface {
 	RemoveBackup() error
 }
 
-type Generalizer interface {
-	Generalize() error
-	EnableGeneralizeUpdates()
-	GeneralizeUpdates() error
-}
-
-type Finisher interface {
-	Finish() error
-}
-
 type Deleter interface {
 	Delete(int64, []mapping.Match) error
-}
-
-type Optimizer interface {
-	Optimize() error
 }
 
 type FullDB interface {
 	DB
 	Deleter
-	Generalizer
-	Optimizer
-	Finisher
+	EnableGeneralizeUpdates()
+	GeneralizeUpdates() error
 }
 
 var databases map[string]func(Config, *config.Mapping) (DB, error)
@@ -106,6 +93,8 @@ func (n *nullDb) Begin() error                                                  
 func (n *nullDb) End() error                                                         { return nil }
 func (n *nullDb) Close() error                                                       { return nil }
 func (n *nullDb) Abort() error                                                       { return nil }
+func (n *nullDb) FinalizeImport(optimize bool) error                                 { return nil }
+func (n *nullDb) Optimize() error                                                    { return nil }
 func (n *nullDb) InsertPoint(osm.Element, geom.Geometry, []mapping.Match) error      { return nil }
 func (n *nullDb) InsertLineString(osm.Element, geom.Geometry, []mapping.Match) error { return nil }
 func (n *nullDb) InsertPolygon(osm.Element, geom.Geometry, []mapping.Match) error    { return nil }

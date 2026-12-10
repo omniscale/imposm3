@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,13 +23,12 @@ func TestGeneralizeTables(t *testing.T) {
 	if err := pg.prepareGeneralizedTableSources(); err != nil {
 		t.Fatal(err)
 	}
-	pg.prepareGeneralizations()
 
 	t.Run("dependents start as workers become free", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
 			starts := make(chan time.Duration, 2)
-			err := pg.generalizeTables(2, func(table *GeneralizedTableSpec) error {
+			err := runReadyJobs(2, pg.tableJobs(tableOperations{generalize: func(table *GeneralizedTableSpec) error {
 				switch table.FullName {
 				case "slow":
 					time.Sleep(5 * time.Second)
@@ -39,7 +39,7 @@ func TestGeneralizeTables(t *testing.T) {
 					time.Sleep(time.Second)
 				}
 				return nil
-			})
+			}}), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,7 +58,7 @@ func TestGeneralizeTables(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
 			failure := errors.New("commit failed")
-			err := pg.generalizeTables(2, func(table *GeneralizedTableSpec) error {
+			err := runReadyJobs(2, pg.tableJobs(tableOperations{generalize: func(table *GeneralizedTableSpec) error {
 				switch table.FullName {
 				case "slow":
 					time.Sleep(5 * time.Second)
@@ -69,7 +69,7 @@ func TestGeneralizeTables(t *testing.T) {
 					t.Errorf("started %s after its source failed", table.FullName)
 				}
 				return nil
-			})
+			}}), nil)
 			if !errors.Is(err, failure) || !strings.Contains(err.Error(), "fast") {
 				t.Errorf("expected fast table commit error, got %v", err)
 			}
@@ -78,4 +78,200 @@ func TestGeneralizeTables(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestIndexBuildsOverlapGeneralization(t *testing.T) {
+	pg := &PostGIS{
+		Tables: map[string]*TableSpec{
+			"roads":     {FullName: "roads"},
+			"buildings": {FullName: "buildings"},
+		},
+		GeneralizedTables: map[string]*GeneralizedTableSpec{
+			"fine":   {FullName: "fine", SourceName: "roads"},
+			"medium": {FullName: "medium", SourceName: "roads"},
+			"coarse": {FullName: "coarse", SourceName: "fine"},
+		},
+	}
+	if err := pg.prepareGeneralizedTableSources(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		clusterAt map[string]int
+		indexAt   map[string]int
+	}{
+		{"ordinary import", nil, map[string]int{"buildings": 0, "roads": 0, "fine": 1, "medium": 3, "coarse": 5}},
+		{"optimized import",
+			map[string]int{"buildings": 0, "roads": 3, "fine": 5, "medium": 3, "coarse": 5},
+			map[string]int{"buildings": 1, "roads": 4, "fine": 6, "medium": 4, "coarse": 6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var mu sync.Mutex
+				indexes := map[string]int{}
+				checkStart := func(name string, want int) {
+					t.Helper()
+					if elapsed := time.Since(start); elapsed != time.Duration(want)*time.Second {
+						t.Errorf("%s started at %v, want %ds", name, elapsed, want)
+					}
+				}
+				ops := tableOperations{
+					generalize: func(table *GeneralizedTableSpec) error {
+						duration := map[string]int{"fine": 1, "medium": 3, "coarse": 4}
+						time.Sleep(time.Duration(duration[table.FullName]) * time.Second)
+						return nil
+					},
+					indexes: func(name string, _ []ColumnSpec, _ bool) []func() error {
+						build := func() error {
+							checkStart("index "+name, tc.indexAt[name])
+							mu.Lock()
+							indexes[name]++
+							mu.Unlock()
+							time.Sleep(time.Second)
+							return nil
+						}
+						return []func() error{build, build}
+					},
+				}
+				if tc.clusterAt != nil {
+					ops.cluster = func(name string, _ int, _ []ColumnSpec) error {
+						checkStart("cluster "+name, tc.clusterAt[name])
+						time.Sleep(time.Second)
+						return nil
+					}
+				}
+				if err := runReadyJobs(8, pg.tableJobs(ops), nil); err != nil {
+					t.Fatal(err)
+				}
+				for name := range tc.indexAt {
+					if indexes[name] != 2 {
+						t.Errorf("built %d indexes on %s, want 2", indexes[name], name)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestCyclicGeneralizedTableSources(t *testing.T) {
+	pg := PostGIS{GeneralizedTables: map[string]*GeneralizedTableSpec{
+		"a": {SourceName: "b"},
+		"b": {SourceName: "a"},
+	}}
+	if err := pg.prepareGeneralizedTableSources(); err == nil || !strings.Contains(err.Error(), "cyclic") {
+		t.Fatalf("expected a cycle error, got %v", err)
+	}
+}
+
+func TestStandaloneOptimizationOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		workers   int
+		lookupErr error
+		want      []string
+	}{
+		{"largest first", 1, nil, []string{"buildings", "roads", "a", "z"}},
+		{"all fit", 4, nil, []string{"a", "buildings", "roads", "z"}},
+		{"sizes unavailable", 1, errors.New("sizes unavailable"), []string{"z", "roads", "a", "buildings"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			names := []string{"z", "roads", "a", "buildings"}
+			starts := make(chan string, len(names))
+			var jobs []*tableJob
+			for _, name := range names {
+				jobs = append(jobs, &tableJob{inputTable: name, run: func() error {
+					starts <- name
+					return nil
+				}})
+			}
+			err := runReadyJobs(tc.workers, jobs, func(input []string, out map[string]int64) error {
+				if tc.workers >= len(jobs) || !slices.Equal(input, names) {
+					t.Fatalf("unexpected size lookup: %v", input)
+				}
+				out["buildings"], out["roads"] = 100, 80
+				out["a"], out["z"] = 5, 5
+				return tc.lookupErr
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			close(starts)
+			var got []string
+			for name := range starts {
+				got = append(got, name)
+			}
+			if tc.workers == len(jobs) {
+				slices.Sort(got) // All four jobs can start together.
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("table order = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCombinedOptimizationOrder(t *testing.T) {
+	pg := &PostGIS{
+		Tables: map[string]*TableSpec{
+			"roads": {FullName: "osm_roads"},
+			"land":  {FullName: "osm_land"},
+			"huts":  {FullName: "osm_huts"},
+		},
+		GeneralizedTables: map[string]*GeneralizedTableSpec{
+			"fine":   {FullName: "osm_fine", SourceName: "roads"},
+			"coarse": {FullName: "osm_coarse", SourceName: "fine"},
+		},
+	}
+	if err := pg.prepareGeneralizedTableSources(); err != nil {
+		t.Fatal(err)
+	}
+	sizes := map[string]int64{"osm_roads": 100, "osm_land": 50, "osm_huts": 1}
+	var starts []string
+	jobs := pg.tableJobs(tableOperations{
+		generalize: func(table *GeneralizedTableSpec) error {
+			starts = append(starts, "generalize "+table.FullName)
+			if table.FullName == "osm_fine" {
+				sizes[table.FullName] = 2
+			} else {
+				sizes[table.FullName] = 0
+			}
+			return nil
+		},
+		cluster: func(name string, _ int, _ []ColumnSpec) error {
+			starts = append(starts, "cluster "+name)
+			return nil
+		},
+		indexes: func(name string, _ []ColumnSpec, _ bool) []func() error {
+			return []func() error{func() error {
+				starts = append(starts, "index "+name)
+				return nil
+			}}
+		},
+	})
+	lookedUp := make(map[string]bool)
+	err := runReadyJobs(1, jobs, func(names []string, out map[string]int64) error {
+		for _, name := range names {
+			size, exists := sizes[name]
+			if !exists || lookedUp[name] {
+				t.Fatalf("size lookup for unbuilt or already measured table %s", name)
+			}
+			out[name] = size
+			lookedUp[name] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"generalize osm_fine", "cluster osm_roads", "index osm_roads",
+		"cluster osm_land", "index osm_land",
+		"generalize osm_coarse", "cluster osm_fine", "index osm_fine",
+		"cluster osm_huts", "index osm_huts", "cluster osm_coarse", "index osm_coarse",
+	}
+	if !slices.Equal(starts, want) {
+		t.Errorf("job order = %v, want %v", starts, want)
+	}
 }
