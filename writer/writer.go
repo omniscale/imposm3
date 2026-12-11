@@ -36,18 +36,18 @@ const (
 )
 
 type OsmElemWriter struct {
-	osmCache   *cache.OSMCache
-	diffCache  *cache.DiffCache
-	progress   *stats.Statistics
-	inserter   database.Inserter
-	wg         *sync.WaitGroup
-	limiter    *limit.Limiter
-	writer     looper
-	srid       int
-	expireor   expire.Expireor
-	concurrent bool
-	ctx        context.Context
-	fail       context.CancelCauseFunc
+	osmCache  *cache.OSMCache
+	diffCache *cache.DiffCache
+	progress  *stats.Statistics
+	inserter  database.Inserter
+	wg        *sync.WaitGroup
+	limiter   *limit.Limiter
+	writer    looper
+	srid      int
+	expireor  expire.Expireor
+	workers   int
+	ctx       context.Context
+	fail      context.CancelCauseFunc
 }
 
 func (writer *OsmElemWriter) newGeos() *geos.Geos {
@@ -61,7 +61,11 @@ func (writer *OsmElemWriter) SetLimiter(limiter *limit.Limiter) {
 }
 
 func (writer *OsmElemWriter) EnableConcurrent() {
-	writer.concurrent = true
+	writer.SetWorkers(runtime.GOMAXPROCS(0))
+}
+
+func (writer *OsmElemWriter) SetWorkers(workers int) {
+	writer.workers = workers
 }
 
 func (writer *OsmElemWriter) Start() {
@@ -71,11 +75,7 @@ func (writer *OsmElemWriter) Start() {
 
 func (writer *OsmElemWriter) StartContext(ctx context.Context, fail context.CancelCauseFunc) {
 	writer.ctx, writer.fail = ctx, fail
-	concurrency := 1
-	if writer.concurrent {
-		concurrency = runtime.GOMAXPROCS(0)
-	}
-	for i := 0; i < concurrency; i++ {
+	for range max(1, writer.workers) {
 		writer.wg.Go(writer.writer.loop)
 	}
 }

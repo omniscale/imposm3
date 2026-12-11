@@ -12,6 +12,7 @@ import (
 
 type Config struct {
 	ConnectionParams string
+	FinalizeWorkers  int
 	Srid             int
 	ImportSchema     string
 	ProductionSchema string

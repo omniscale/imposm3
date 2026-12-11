@@ -18,13 +18,13 @@ func (pg *PostGIS) FinalizeImport(optimize bool) error {
 		ops.cluster = pg.clusterTable
 		readSizes = pg.readTableSizes
 	}
-	return runReadyJobs(runtime.GOMAXPROCS(0), pg.tableJobs(ops), readSizes)
+	return runReadyJobs(pg.Config.FinalizeWorkers, pg.tableJobs(ops), readSizes)
 }
 
 func (pg *PostGIS) Optimize() error {
 	defer log.Step("Clustering on geometry")()
 	jobs := pg.tableJobs(tableOperations{cluster: pg.clusterTable})
-	return errors.Wrap(runReadyJobs(runtime.GOMAXPROCS(0), jobs, pg.readTableSizes), "optimizing database")
+	return errors.Wrap(runReadyJobs(pg.Config.FinalizeWorkers, jobs, pg.readTableSizes), "optimizing database")
 }
 
 type tableOperations struct {
@@ -137,6 +137,9 @@ func orderReadyJobs(jobs []*tableJob, sizes map[string]int64, readSizes tableSiz
 }
 
 func runReadyJobs(workers int, jobs []*tableJob, readSizes tableSizeReader) error {
+	if workers == 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
 	var ready []*tableJob
 	for _, job := range jobs {
 		if job.pending == 0 {

@@ -77,7 +77,11 @@ Writing
 
 The second step is the writing of OpenStreetMap features into the database. It reads the features from the cache from step one, builds all geometries and imports them into the according tables. It overwrites existing tables, :ref:`see below <production_tables>` for more information on how to update your database in production.
 
-After writing the data, Imposm builds generalized tables and database indexes in parallel, running up to ``GOMAXPROCS`` database jobs at once. Each generalized table becomes available for indexing and further generalization as soon as it commits. With ``-optimize``, Imposm clusters each table after its direct generalizations have finished and then builds its remaining indexes.
+After writing the data, Imposm builds generalized tables and database indexes in parallel. Each generalized table becomes available for indexing and further generalization as soon as it commits. With ``-optimize``, Imposm clusters each table after its direct generalizations have finished and then builds its remaining indexes.
+
+Use ``-workers`` to set the parallelism of each import stage. The default is ``-workers read:.75,write:.75,finalize:.5``. The PBF decoder pool and each coordinate, node, way, and relation cache pool get half the read count, rounded up. At ``GOMAXPROCS=32``, the read count is 24, giving 12 decoders and 12 workers per cache pool. The write stage uses 24 geometry writers, and finalization runs up to 16 PostGIS jobs. The finalization limit also applies to standalone ``-optimize``.
+
+Nonnegative integers specify worker counts clamped to the range from 1 to ``GOMAXPROCS``, so ``write:0`` and ``write:1`` both use one worker. Decimal values specify a fraction of ``GOMAXPROCS`` greater than zero and at most one, rounded up to a whole worker. For example, ``write:1.0`` uses all available workers. Omitted stages keep their defaults, so ``-workers finalize:4`` changes only PostGIS parallelism.
 
 With ``-write -diff``, Imposm also reopens and compacts the three LevelDB reverse indexes in the background. The import waits for compaction to finish before deploying tables or reporting completion.
 

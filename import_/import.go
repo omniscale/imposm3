@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/omniscale/go-osm/v3/state"
@@ -33,6 +34,7 @@ func Import(importOpts config.Import) {
 
 func runImport(importOpts config.Import) (retErr error) {
 	baseOpts := importOpts.Base
+	importOpts.Workers = importOpts.Workers.WithDefaults(runtime.GOMAXPROCS(0))
 
 	var initialState *state.DiffState
 	// Publish the initial checkpoint only once all resources have closed successfully.
@@ -86,6 +88,7 @@ func runImport(importOpts config.Import) (retErr error) {
 		}
 		conf := database.Config{
 			ConnectionParams: baseOpts.Connection,
+			FinalizeWorkers:  importOpts.Workers.Finalize,
 			Srid:             baseOpts.Srid,
 			ImportSchema:     baseOpts.Schemas.Import,
 			ProductionSchema: baseOpts.Schemas.Production,
@@ -195,7 +198,7 @@ func runImport(importOpts config.Import) (retErr error) {
 			baseOpts.Srid,
 		)
 		relWriter.SetLimiter(geometryLimiter)
-		relWriter.EnableConcurrent()
+		relWriter.SetWorkers(importOpts.Workers.Write)
 		relWriter.StartContext(ctx, fail)
 		if err := relWriter.Wait(); err != nil {
 			return err
@@ -212,7 +215,7 @@ func runImport(importOpts config.Import) (retErr error) {
 			baseOpts.Srid,
 		)
 		wayWriter.SetLimiter(geometryLimiter)
-		wayWriter.EnableConcurrent()
+		wayWriter.SetWorkers(importOpts.Workers.Write)
 		wayWriter.StartContext(ctx, fail)
 		if err := wayWriter.Wait(); err != nil {
 			return err
@@ -226,7 +229,7 @@ func runImport(importOpts config.Import) (retErr error) {
 			baseOpts.Srid,
 		)
 		nodeWriter.SetLimiter(geometryLimiter)
-		nodeWriter.EnableConcurrent()
+		nodeWriter.SetWorkers(importOpts.Workers.Write)
 		nodeWriter.StartContext(ctx, fail)
 		if err := nodeWriter.Wait(); err != nil {
 			return err
@@ -335,7 +338,7 @@ func readPbf(opts config.Import, osmCache *cache.OSMCache, tagmapping *mapping.M
 		return osmCache, nil
 	}
 	progress := stats.NewStatsReporter()
-	if err := reader.ReadPbfWithCache(opts.Read, openCache, progress, tagmapping, limiter); err != nil {
+	if err := reader.ReadPbfWithWorkers(opts.Read, openCache, progress, tagmapping, limiter, opts.Workers.Read); err != nil {
 		progress.Stop()
 		return nil, errors.Join(err, osmCache.Close())
 	}

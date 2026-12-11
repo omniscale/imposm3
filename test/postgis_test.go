@@ -49,10 +49,10 @@ func TestPostGISStandaloneOptimizeOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "import", "-optimize", "-mapping", mappingFile,
-		"-connection", "postgis://", "-dbschema-import", schema)
-	cmd.Env = append(os.Environ(), "GOMAXPROCS=1")
+		"-connection", "postgis://", "-dbschema-import", schema, "-workers", "finalize:1")
+	cmd.Env = append(os.Environ(), "GOMAXPROCS=4")
 	out, err := cmd.CombinedOutput()
-	large := bytes.Index(out, []byte(`Starting: Indexing "osm_amenities" on geohash`))
+	large := bytes.Index(out, []byte(`Finished: Analysing "osm_amenities"`))
 	small := bytes.Index(out, []byte(`Starting: Indexing "osm_all" on geohash`))
 	if err != nil || bytes.Contains(out, []byte("Unable to read table sizes")) || large < 0 || small < large {
 		t.Fatalf("standalone optimization order: %v\n%s", err, out)

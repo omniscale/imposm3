@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/omniscale/imposm3/log"
@@ -176,6 +177,7 @@ type Import struct {
 	Read             string
 	Write            bool
 	Optimize         bool
+	Workers          WorkerCounts
 	Diff             bool
 	DeployProduction bool
 	RevertDeploy     bool
@@ -219,6 +221,7 @@ func ParseImport(args []string) Import {
 	flags.StringVar(&opts.Read, "read", "", "read")
 	flags.BoolVar(&opts.Write, "write", false, "write")
 	flags.BoolVar(&opts.Optimize, "optimize", false, "optimize")
+	workerSpec := flags.String("workers", defaultWorkerSpec, "workers per import stage, as counts or fractions of GOMAXPROCS")
 	flags.BoolVar(&opts.Diff, "diff", false, "enable diff support")
 	flags.BoolVar(&opts.DeployProduction, "deployproduction", false, "deploy production")
 	flags.BoolVar(&opts.RevertDeploy, "revertdeploy", false, "revert deploy to production")
@@ -245,6 +248,10 @@ func ParseImport(args []string) Import {
 		log.Fatalf("[error] Reading configuration %s: %v", opts.Base.ConfigFile, err)
 	}
 	errs := opts.Base.check()
+	opts.Workers, err = parseWorkers(*workerSpec, runtime.GOMAXPROCS(0))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("-workers: %w", err))
+	}
 	if len(errs) != 0 {
 		reportErrors(errs)
 		flags.Usage()

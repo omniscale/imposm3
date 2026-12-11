@@ -17,6 +17,21 @@ type countingWriter struct {
 
 func (w *countingWriter) loop() { w.starts.Add(1) }
 
+func TestWriterWorkerCount(t *testing.T) {
+	for _, workers := range []int{1, 3} {
+		counter := &countingWriter{}
+		w := OsmElemWriter{writer: counter, wg: &sync.WaitGroup{}}
+		w.SetWorkers(workers)
+		w.Start()
+		if err := w.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if got := int(counter.starts.Load()); got != workers {
+			t.Errorf("started %d workers, want %d", got, workers)
+		}
+	}
+}
+
 func TestConcurrentWriterUsesGOMAXPROCS(t *testing.T) {
 	limit := 1
 	if runtime.NumCPU() == 1 {

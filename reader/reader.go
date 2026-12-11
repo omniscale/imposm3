@@ -2,7 +2,6 @@ package reader
 
 import (
 	"context"
-	"math"
 	"os"
 	"runtime"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	osm "github.com/omniscale/go-osm/v3"
 	"github.com/omniscale/go-osm/v3/parser/pbf"
 	osmcache "github.com/omniscale/imposm3/cache"
+	"github.com/omniscale/imposm3/config"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/geom/limit"
 	"github.com/omniscale/imposm3/log"
@@ -34,9 +34,9 @@ func init() {
 	}
 }
 
-func readersForCpus(cpus int) (int64, int64, int64, int64, int64) {
-	cpuf := float64(cpus)
-	return int64(math.Ceil(cpuf * 0.75)), int64(math.Ceil(cpuf * 0.25)), int64(math.Ceil(cpuf * 0.25)), int64(math.Ceil(cpuf * 0.25)), int64(math.Ceil(cpuf * 0.25))
+func readPoolSize(workers int) int {
+	// Each pool gets half the read setting, rounded up.
+	return workers - workers/2
 }
 
 func ReadPbf(
@@ -56,6 +56,18 @@ func ReadPbfWithCache(
 	progress *stats.Statistics,
 	tagmapping *mapping.Mapping,
 	limiter *limit.Limiter,
+) error {
+	return ReadPbfWithWorkers(filename, openCache, progress, tagmapping, limiter, 0)
+}
+
+// ReadPbfWithWorkers splits the read setting between PBF decoding and cache writing.
+func ReadPbfWithWorkers(
+	filename string,
+	openCache func() (*osmcache.OSMCache, error),
+	progress *stats.Statistics,
+	tagmapping *mapping.Mapping,
+	limiter *limit.Limiter,
+	workers int,
 ) (retErr error) {
 	nodes := make(chan []osm.Node, 4)
 	coords := make(chan []osm.Node, 4)
@@ -67,19 +79,22 @@ func ReadPbfWithCache(
 		withLimiter = true
 	}
 
-	procs := runtime.GOMAXPROCS(0)
-	_, nRels, nWays, nNodes, nCoords := readersForCpus(procs)
+	if workers <= 0 {
+		workers = config.WorkerCounts{}.WithDefaults(runtime.GOMAXPROCS(0)).Read
+	}
+	poolSize := readPoolSize(workers)
+	nRels, nWays, nNodes := poolSize, poolSize, poolSize
 	if procConf := os.Getenv("IMPOSM_READ_PROCS"); procConf != "" {
 		parts := strings.Split(procConf, ":")
 		// parts[0] -> nParser, not used
-		nRels, _ = strconv.ParseInt(parts[1], 10, 32)
-		nWays, _ = strconv.ParseInt(parts[2], 10, 32)
-		nNodes, _ = strconv.ParseInt(parts[3], 10, 32)
-		nCoords = nNodes
+		nRels, _ = strconv.Atoi(parts[1])
+		nWays, _ = strconv.Atoi(parts[2])
+		nNodes, _ = strconv.Atoi(parts[3])
 	}
+	nCoords := nNodes
 
-	config := pbf.Config{
-		Concurrency: procs,
+	parserConfig := pbf.Config{
+		Concurrency: poolSize,
 		Coords:      coords,
 		Nodes:       nodes,
 		Ways:        ways,
@@ -89,11 +104,11 @@ func ReadPbfWithCache(
 	// wait for all coords/nodes to be processed before continuing with
 	// ways. required for -limitto checks
 	coordsSync := sync.WaitGroup{}
-	config.OnFirstWay = func() {
-		for i := 0; int64(i) < nCoords; i++ {
+	parserConfig.OnFirstWay = func() {
+		for range nCoords {
 			coords <- nil
 		}
-		for i := 0; int64(i) < nNodes; i++ {
+		for range nNodes {
 			nodes <- nil
 		}
 		coordsSync.Wait()
@@ -102,8 +117,8 @@ func ReadPbfWithCache(
 	// wait for all ways to be processed before continuing with
 	// relations. required for -limitto checks
 	waysSync := sync.WaitGroup{}
-	config.OnFirstRelation = func() {
-		for i := 0; int64(i) < nWays; i++ {
+	parserConfig.OnFirstRelation = func() {
+		for range nWays {
 			ways <- nil
 		}
 		waysSync.Wait()
@@ -121,7 +136,7 @@ func ReadPbfWithCache(
 
 	ctx, fail := context.WithCancelCause(context.Background())
 	defer fail(nil)
-	parser := pbf.New(f, config)
+	parser := pbf.New(f, parserConfig)
 	header, err := parser.Header(ctx)
 	if err != nil {
 		return errors.Wrapf(err, "parsing PBF header in %q", filename)
@@ -137,7 +152,7 @@ func ReadPbfWithCache(
 
 	waitWriter := sync.WaitGroup{}
 
-	for i := 0; int64(i) < nWays; i++ {
+	for range nWays {
 		waysSync.Add(1)
 		waitWriter.Go(func() {
 
@@ -177,7 +192,7 @@ func ReadPbfWithCache(
 		})
 	}
 
-	for i := 0; int64(i) < nRels; i++ {
+	for range nRels {
 		waitWriter.Go(func() {
 
 			m := tagmapping.RelationTagFilter()
@@ -215,7 +230,7 @@ func ReadPbfWithCache(
 		})
 	}
 
-	for i := 0; int64(i) < nCoords; i++ {
+	for range nCoords {
 		coordsSync.Add(1)
 		waitWriter.Go(func() {
 			for nds := range coords {
@@ -239,7 +254,7 @@ func ReadPbfWithCache(
 		})
 	}
 
-	for i := 0; int64(i) < nNodes; i++ {
+	for range nNodes {
 		coordsSync.Add(1)
 		waitWriter.Go(func() {
 			m := tagmapping.NodeTagFilter()
