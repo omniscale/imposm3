@@ -465,13 +465,16 @@ func mergeGeometries(g *geos.Geos, geoms []*geos.Geom, geomType string) []*geos.
 	}
 }
 
+const maxMercLat = 85.05112877980659
+
 func transformPolygon(p geojson.Polygon, targetSRID int) {
 	if targetSRID != 3857 {
 		panic("transformation to non-4326/3856 not implemented")
 	}
 	for _, ls := range p {
 		for i := range ls {
-			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, ls[i].Lat)
+			lat := max(-maxMercLat, min(maxMercLat, ls[i].Lat))
+			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, lat)
 		}
 	}
 }
