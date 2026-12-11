@@ -145,6 +145,9 @@ func constructPolygonFeatures(obj *object) ([]Feature, error) {
 		poly, err := newMultiPolygonFeaturesFromCoords(obj.Coordinates)
 		return poly, err
 	case "Feature":
+		if obj.Geometry == nil {
+			return nil, nil
+		}
 		features, err := constructPolygonFeatures(obj.Geometry)
 		if err != nil {
 			return nil, err
