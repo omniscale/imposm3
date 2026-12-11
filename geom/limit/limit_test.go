@@ -1,6 +1,8 @@
 package limit
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/omniscale/imposm3/geom/geos"
@@ -423,5 +425,41 @@ func TestClipOwnership(t *testing.T) {
 		if part == line || g.Type(part) != "LineString" {
 			t.Fatal("clipped lines should remain independently owned")
 		}
+	}
+}
+
+func TestNewFromGeoJSONPoles(t *testing.T) {
+	geojsonPath := filepath.Join(t.TempDir(), "antarctica.geojson")
+	content := `{
+		"type": "FeatureCollection",
+		"features": [{
+			"type": "Feature",
+			"properties": {"iso1A2": "AQ"},
+			"geometry": {
+				"type": "Polygon",
+				"coordinates": [[[180, -60], [180, -90], [-180, -90], [-180, -60], [180, -60]]]
+			}
+		}]
+	}`
+	if err := os.WriteFile(geojsonPath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	limiter, err := NewFromGeoJSON(geojsonPath, 0, 3857)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer limiter.Close()
+
+	g := geos.NewGeos()
+	defer g.Finish()
+	if !g.IsValid(limiter.geom) {
+		t.Fatal("limiter geometry is not valid")
+	}
+	// McMurdo Station in Antarctica (166.6667, -77.85) in EPSG:3857
+	pt := g.Point(18553253.7, -14299728.0)
+	defer g.Destroy(pt)
+	parts, err := limiter.ClipWithContext(g, pt)
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("expected Antarctica point to be inside limiter, got parts=%d err=%v", len(parts), err)
 	}
 }

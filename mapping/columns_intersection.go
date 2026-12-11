@@ -150,6 +150,8 @@ func MakeIntersectsField(_ string, t ColumnType, field config.Column) (MakeValue
 	return newIntersectionColumn(t, field, nil)
 }
 
+const maxMercLat = 85.05112877980659
+
 // TODO duplicate of imposm3/geom/limit
 func transformPolygon(p geojson.Polygon, targetSRID int) {
 	if targetSRID != 3857 {
@@ -157,7 +159,8 @@ func transformPolygon(p geojson.Polygon, targetSRID int) {
 	}
 	for _, ls := range p {
 		for i := range ls {
-			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, ls[i].Lat)
+			lat := max(-maxMercLat, min(maxMercLat, ls[i].Lat))
+			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, lat)
 		}
 	}
 }
