@@ -151,3 +151,32 @@ func TestParseProperties(t *testing.T) {
 		t.Fatal(features)
 	}
 }
+
+func TestParseNullGeometry(t *testing.T) {
+	r := bytes.NewBufferString(`{"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"nameEn": "World"}, "geometry": null},
+        {"type": "Feature", "properties": {"nameEn": "Area"}, "geometry":
+            {"type": "Polygon", "coordinates": [[[8, 50], [11, 50], [11, 53], [8, 53], [8, 50]]]}
+        }
+    ]}`)
+	features, err := ParseGeoJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(features) != 1 {
+		t.Fatalf("expected 1 feature, got %d", len(features))
+	}
+	if v := features[0].Properties["nameEn"]; v != "Area" {
+		t.Errorf("expected nameEn=Area, got %q", v)
+	}
+
+	// Single Feature with null geometry should return empty slice without error.
+	r = bytes.NewBufferString(`{"type": "Feature", "properties": {"nameEn": "World"}, "geometry": null}`)
+	features, err = ParseGeoJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(features) != 0 {
+		t.Fatalf("expected 0 features, got %d", len(features))
+	}
+}
