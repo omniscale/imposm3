@@ -43,9 +43,16 @@ func (t *geometryType) PrepareInsertSQL(i int, spec *TableSpec) string {
 	)
 }
 
+func generalizeGeometryCast(spec *GeneralizedTableSpec) string {
+	if spec.Source != nil && spec.Source.Srid != 0 {
+		return fmt.Sprintf("::Geometry(Geometry, %d)", spec.Source.Srid)
+	}
+	return "::Geometry"
+}
+
 func (t *geometryType) GeneralizeSQL(colSpec *ColumnSpec, spec *GeneralizedTableSpec) string {
-	return fmt.Sprintf(`ST_SimplifyPreserveTopology("%s", %f)::Geometry as "%s"`,
-		colSpec.Name, spec.Tolerance, colSpec.Name,
+	return fmt.Sprintf(`ST_SimplifyPreserveTopology("%s", %f)%s as "%s"`,
+		colSpec.Name, spec.Tolerance, generalizeGeometryCast(spec), colSpec.Name,
 	)
 }
 
@@ -58,8 +65,8 @@ func (t *validatedGeometryType) GeneralizeSQL(colSpec *ColumnSpec, spec *General
 		// TODO return warning earlier
 		log.Printf("[warn] The validated_geometry column returns polygon geometries for %s", spec.FullName)
 	}
-	return fmt.Sprintf(`ST_MakeValid(ST_SimplifyPreserveTopology("%s", %f), 'method=structure')::Geometry as "%s"`,
-		colSpec.Name, spec.Tolerance, colSpec.Name,
+	return fmt.Sprintf(`ST_MakeValid(ST_SimplifyPreserveTopology("%s", %f), 'method=structure')%s as "%s"`,
+		colSpec.Name, spec.Tolerance, generalizeGeometryCast(spec), colSpec.Name,
 	)
 }
 
