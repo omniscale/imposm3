@@ -121,7 +121,7 @@ func diffImportLoop(baseOpts config.Base, osmCache *cache.OSMCache, nextSeq <-ch
 		tilelist = expire.NewTileList(baseOpts.ExpireTilesZoom, baseOpts.ExpireTilesDir)
 	}
 
-	tagmapping, err := mapping.FromFile(baseOpts.MappingFile)
+	tagmapping, err := mapping.FromFileForSRID(baseOpts.MappingFile, baseOpts.Srid)
 	if err != nil {
 		return errors.Wrap(err, "reading tagmapping")
 	}

@@ -74,7 +74,7 @@ func runImport(importOpts config.Import) (retErr error) {
 		step()
 	}
 
-	tagmapping, err := mapping.FromFile(baseOpts.MappingFile)
+	tagmapping, err := mapping.FromFileForSRID(baseOpts.MappingFile, baseOpts.Srid)
 	if err != nil {
 		return fmt.Errorf("reading mapping file: %w", err)
 	}

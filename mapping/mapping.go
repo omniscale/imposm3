@@ -84,7 +84,10 @@ const (
 	RelationMemberTable TableType = "relation_member"
 )
 
+const defaultSRID = 3857
+
 type Mapping struct {
+	srid                  int
 	intersectionColumns   []*intersectionColumn
 	Conf                  config.Mapping
 	PointMatcher          NodeMatcher
@@ -95,15 +98,25 @@ type Mapping struct {
 }
 
 func FromFile(filename string) (*Mapping, error) {
+	return FromFileForSRID(filename, defaultSRID)
+}
+
+// FromFileForSRID loads a mapping for geometries in the given import SRID.
+func FromFileForSRID(filename string, srid int) (*Mapping, error) {
 	b, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
 	}
-	return New(b)
+	return NewForSRID(b, srid)
 }
 
 func New(b []byte) (*Mapping, error) {
-	mapping := Mapping{}
+	return NewForSRID(b, defaultSRID)
+}
+
+// NewForSRID builds a mapping with GeoJSON intersection columns in the import SRID.
+func NewForSRID(b []byte, srid int) (*Mapping, error) {
+	mapping := Mapping{srid: srid}
 	err := yaml.Unmarshal(b, &mapping.Conf)
 	if err != nil {
 		return nil, err

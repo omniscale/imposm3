@@ -46,6 +46,7 @@ type importConfig struct {
 	mappingFileName string
 	cacheDir        string
 	expireTileDir   string
+	srid            string
 }
 
 type importTestSuite struct {
@@ -81,6 +82,9 @@ func (ts *importTestSuite) importOsm(t *testing.T) {
 		"-removebackup=false",
 	}
 
+	if ts.config.srid != "" {
+		importArgs = append(importArgs, "-srid", ts.config.srid)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, `timestamp=2024-01-01T00\:00\:00Z`)
 		fmt.Fprintln(w, "sequenceNumber=10000000")
@@ -108,6 +112,9 @@ func (ts *importTestSuite) deployOsm(t *testing.T) {
 		"-quiet",
 	}
 
+	if ts.config.srid != "" {
+		importArgs = append(importArgs, "-srid", ts.config.srid)
+	}
 	opts := config.ParseImport(importArgs)
 	import_.Import(opts)
 }
@@ -178,6 +185,9 @@ func (ts *importTestSuite) updateOsm(t *testing.T, diffFile string) {
 		"-limitto", "clipping.geojson",
 		"-dbschema-production", ts.dbschemaProduction(),
 		"-mapping", ts.config.mappingFileName,
+	}
+	if ts.config.srid != "" {
+		args = append(args, "-srid", ts.config.srid)
 	}
 	if ts.config.expireTileDir != "" {
 		args = append(args, "-expiretiles-dir", ts.config.expireTileDir)

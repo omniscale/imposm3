@@ -37,7 +37,7 @@ func (s *featureSet) close() {
 	s.features = nil
 }
 
-func loadFeatures(field config.Column) (_ *featureSet, err error) {
+func loadFeatures(field config.Column, srid int) (_ *featureSet, err error) {
 	filename, ok := field.Args["geojson"]
 	if !ok {
 		return nil, errors.New("missing geojson in args for geojson_feature_intersections")
@@ -51,7 +51,7 @@ func loadFeatures(field config.Column) (_ *featureSet, err error) {
 		return nil, err
 	}
 	defer f.Close()
-	jsonFeatures, _, err := geojson.ParseGeoJSONForSRID(f, 3857)
+	jsonFeatures, _, err := geojson.ParseGeoJSONForSRID(f, srid)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,11 @@ func (c *intersectionColumn) value(_ string, _ *osm.Element, geom *geom.Geometry
 }
 
 func newIntersectionColumn(t ColumnType, field config.Column, property *string) (MakeValue, error) {
-	set, err := loadFeatures(field)
+	srid := defaultSRID
+	if t.owner != nil {
+		srid = t.owner.srid
+	}
+	set, err := loadFeatures(field, srid)
 	if err != nil {
 		return nil, err
 	}
