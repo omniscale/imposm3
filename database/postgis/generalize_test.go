@@ -8,7 +8,47 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/omniscale/imposm3/mapping/config"
 )
+
+func TestGeneralizedGeometryInsertSQL(t *testing.T) {
+	pg := &PostGIS{}
+	pg.Config.Srid = 4326
+	for _, tc := range []struct {
+		tableType, columnType, wantCast string
+	}{
+		{"point", "geometry", "::geometry(POINT,4326)"},
+		{"linestring", "geometry", "::geometry(LINESTRING,4326)"},
+		{"linestring", "validated_geometry", "::geometry(LINESTRING,4326)"},
+		{"polygon", "geometry", "::geometry(GEOMETRY,4326)"},
+		{"polygon", "validated_geometry", "::geometry(GEOMETRY,4326)"},
+		{"geometry", "geometry", "::geometry(GEOMETRY,4326)"},
+		{"relation_member", "geometry", "::geometry(GEOMETRY,4326)"},
+	} {
+		t.Run(tc.tableType+"/"+tc.columnType, func(t *testing.T) {
+			base, err := NewTableSpec(pg, &config.Table{
+				Name: "base", Type: tc.tableType,
+				Columns: []*config.Column{{Name: "osm_id", Type: "id"}, {Name: "shape", Type: tc.columnType}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			table := GeneralizedTableSpec{FullName: "generalized", Source: base, Tolerance: 0.1}
+			sql := table.InsertSQL()
+			if !strings.Contains(sql, tc.wantCast+` AS "shape"`) {
+				t.Errorf("missing geometry cast %s in %s", tc.wantCast, sql)
+			}
+			if tc.columnType == "validated_geometry" {
+				if !strings.Contains(sql, `'method=structure keepcollapsed=false')`+tc.wantCast) {
+					t.Errorf("expected repair before geometry cast in %s", sql)
+				}
+			} else if strings.Contains(sql, "ST_MakeValid") {
+				t.Errorf("unexpected repair in %s", sql)
+			}
+		})
+	}
+}
 
 func TestGeneralizeTables(t *testing.T) {
 	pg := &PostGIS{

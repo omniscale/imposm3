@@ -248,6 +248,31 @@ func TestComplete(t *testing.T) {
 		}
 	})
 
+	t.Run("GeometryColumnTypes", func(t *testing.T) {
+		for table, want := range map[string]string{
+			"osm_places":                "geometry(Point,3857)",
+			"osm_roads":                 "geometry(LineString,3857)",
+			"osm_roads_gen1":            "geometry(LineString,3857)",
+			"osm_roads_gen0":            "geometry(LineString,3857)",
+			"osm_landusages":            "geometry(Geometry,3857)",
+			"osm_landusages_gen1":       "geometry(Geometry,3857)",
+			"osm_landusages_gen0":       "geometry(Geometry,3857)",
+			"osm_relation_members_gen1": "geometry(Geometry,3857)",
+		} {
+			var got string
+			err := ts.db.QueryRow(`
+				SELECT format_type(atttypid, atttypmod) FROM pg_attribute
+				WHERE attrelid = $1::regclass AND attname = 'geometry'`,
+				ts.dbschemaProduction()+"."+table).Scan(&got)
+			if err != nil {
+				t.Fatalf("%s.geometry: %v", table, err)
+			}
+			if got != want {
+				t.Errorf("%s.geometry = %s, want %s", table, got, want)
+			}
+		}
+	})
+
 	t.Run("CheckIndices", func(t *testing.T) {
 		if !ts.indexExists(t, ts.dbschemaProduction(), "osm_roads", "osm_roads_pkey") {
 			t.Fatal("osm_id idx missing for osm_roads")

@@ -105,12 +105,8 @@ func addGeometryColumn(tx *sql.Tx, tableName string, spec TableSpec) error {
 		return nil
 	}
 
-	geomType := strings.ToUpper(spec.GeometryType)
-	if geomType == "POLYGON" {
-		geomType = "GEOMETRY" // for multipolygon support
-	}
 	sql := fmt.Sprintf("SELECT AddGeometryColumn('%s', '%s', '%s', '%d', '%s', 2);",
-		spec.Schema, tableName, colName, spec.Srid, geomType)
+		spec.Schema, tableName, colName, spec.Srid, spec.geometrySubtype())
 	row := tx.QueryRow(sql)
 	var void any
 	err := row.Scan(&void)

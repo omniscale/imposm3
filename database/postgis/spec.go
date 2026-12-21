@@ -40,6 +40,14 @@ func (col *ColumnSpec) AsSQL() string {
 	return fmt.Sprintf("\"%s\" %s", col.Name, col.Type.Name())
 }
 
+func (spec *TableSpec) geometrySubtype() string {
+	geomType := strings.ToUpper(spec.GeometryType)
+	if geomType == "POLYGON" {
+		return "GEOMETRY" // Polygon tables also contain multipolygons.
+	}
+	return geomType
+}
+
 func (spec *TableSpec) CreateTableSQL() string {
 	foundIDCol := false
 	pkCols := []string{}

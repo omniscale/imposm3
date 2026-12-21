@@ -382,6 +382,7 @@ The geometry of the OSM element.
 ^^^^^^^^^^^^^^^^^^^^^^
 
 Like `geometry`, but the geometries will be validated and repaired when this table is used as a source for a generalized table. Must only be used for `polygon` tables.
+Imposm runs ``ST_MakeValid`` after simplification with ``method=structure keepcollapsed=false`` to discard components that collapse to a lower dimension.
 
 
 ``area``
@@ -444,6 +445,8 @@ Generalized tables allow you to create a copy of an imported table with simplifi
 Each generalize table is a YAML object with the new table name as the key. Each generalize table has a ``source`` and a ``tolerance`` and optionally an ``sql_filter``.
 
 ``source`` is the table name of another Imposm table from the same mapping file. You can also reference another generalized table, to create multiple generalizations of the same data.
+
+Generalized tables retain the base table's geometry subtype and SRID at every level. For example, with ``-srid 3857``, point and linestring tables use ``geometry(Point,3857)`` and ``geometry(LineString,3857)``. Polygon, mixed geometry and relation member tables use ``geometry(Geometry,3857)`` to allow multiple geometry types.
 
 ``tolerance`` is the `resolution` used for the Douglas-Peucker simplification. It has the same unit as the import `-srid`, i.e. meters for EPSG:3857 and degrees for EPSG:4326. Imposm uses `PostGIS ST_SimplifyPreserveTopology <http://postgis.net/docs/ST_SimplifyPreserveTopology.html>`_.
 

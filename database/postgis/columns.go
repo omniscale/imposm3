@@ -30,11 +30,11 @@ func (t *simpleColumnType) GeneralizeSQL(colSpec *ColumnSpec, spec *GeneralizedT
 }
 
 type geometryType struct {
-	name string
+	validate bool
 }
 
 func (t *geometryType) Name() string {
-	return t.name
+	return "GEOMETRY"
 }
 
 func (t *geometryType) PrepareInsertSQL(i int, spec *TableSpec) string {
@@ -44,23 +44,15 @@ func (t *geometryType) PrepareInsertSQL(i int, spec *TableSpec) string {
 }
 
 func (t *geometryType) GeneralizeSQL(colSpec *ColumnSpec, spec *GeneralizedTableSpec) string {
-	return fmt.Sprintf(`ST_SimplifyPreserveTopology("%s", %f)::Geometry as "%s"`,
-		colSpec.Name, spec.Tolerance, colSpec.Name,
-	)
-}
-
-type validatedGeometryType struct {
-	geometryType
-}
-
-func (t *validatedGeometryType) GeneralizeSQL(colSpec *ColumnSpec, spec *GeneralizedTableSpec) string {
-	if spec.Source.GeometryType != "polygon" {
-		// TODO return warning earlier
-		log.Printf("[warn] The validated_geometry column returns polygon geometries for %s", spec.FullName)
+	expr := fmt.Sprintf(`ST_SimplifyPreserveTopology("%s", %f)`, colSpec.Name, spec.Tolerance)
+	if t.validate {
+		if spec.Source.GeometryType != "polygon" {
+			log.Printf("[warn] The validated_geometry column is intended for polygon tables (%s)", spec.FullName)
+		}
+		expr = fmt.Sprintf(`ST_MakeValid(%s, 'method=structure keepcollapsed=false')`, expr)
 	}
-	return fmt.Sprintf(`ST_MakeValid(ST_SimplifyPreserveTopology("%s", %f), 'method=structure')::Geometry as "%s"`,
-		colSpec.Name, spec.Tolerance, colSpec.Name,
-	)
+	// CREATE TABLE AS takes the geometry subtype and SRID from the final cast.
+	return fmt.Sprintf(`%s::geometry(%s,%d) AS "%s"`, expr, spec.Source.geometrySubtype(), spec.Source.Srid, colSpec.Name)
 }
 
 var pgTypes map[string]ColumnType
@@ -74,7 +66,7 @@ func init() {
 		"int64":              &simpleColumnType{"BIGINT"},
 		"float32":            &simpleColumnType{"REAL"},
 		"hstore":             &simpleColumnType{"HSTORE"},
-		"geometry":           &geometryType{"GEOMETRY"},
-		"validated_geometry": &validatedGeometryType{geometryType{"GEOMETRY"}},
+		"geometry":           &geometryType{},
+		"validated_geometry": &geometryType{validate: true},
 	}
 }
