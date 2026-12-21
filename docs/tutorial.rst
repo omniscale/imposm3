@@ -122,6 +122,8 @@ Limit to
 
 You can limit the imported geometries to polygon boundaries. You can load the limit-to polygons from GeoJSON files. Line strings and polygons will be clipped exactly at the limit to geometry. The GeoJSON needs to be in EPSG:4326.
 
+Use longitude between -180° and 180° and latitude between -90° and 90°, including the endpoints. Each polygon ring needs at least four positions, with the first position repeated at the end. Imposm rejects invalid polygons, including self-intersecting rings and holes outside the outer ring.
+
 Imposm skips features with ``"geometry": null`` and polygons or multipolygons with ``"coordinates": []``. It reports the number skipped in one warning per file load. A missing ``geometry`` member, missing or null coordinates, or a file with no usable polygons causes an error.
 
 ::

@@ -237,6 +237,17 @@ func (g *Geos) IsValid(geom *Geom) bool {
 	return false
 }
 
+// ValidityReason returns GEOS's explanation of the validity of geom.
+func (g *Geos) ValidityReason(geom *Geom) string {
+	defer runtime.KeepAlive(geom)
+	reason := C.GEOSisValidReason_r(g.v, geom.v)
+	if reason == nil {
+		return "unknown reason"
+	}
+	defer C.GEOSFree_r(g.v, unsafe.Pointer(reason))
+	return C.GoString(reason)
+}
+
 func (g *Geos) IsSimple(geom *Geom) bool {
 	defer runtime.KeepAlive(geom)
 	if C.GEOSisSimple_r(g.v, geom.v) == 1 {

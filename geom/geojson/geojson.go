@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/log"
 )
 
@@ -38,7 +39,7 @@ func newPointFromCoords(coords []any) (Point, error) {
 	}
 
 	if p.Long > 180.0 || p.Long < -180.0 || p.Lat > 90.0 || p.Lat < -90.0 {
-		log.Printf("[warn] Coordinates %v are outside the bounds of EPSG:4326", p)
+		return p, fmt.Errorf("coordinates [%g,%g] outside the bounds of EPSG:4326", p.Long, p.Lat)
 	}
 
 	return p, nil
@@ -49,14 +50,14 @@ type LineString []Point
 func newLineStringFromCoords(coords []any) (LineString, error) {
 	ls := LineString{}
 
-	for _, part := range coords {
+	for i, part := range coords {
 		coord, ok := part.([]any)
 		if !ok {
-			return ls, errors.New("point not a list")
+			return nil, fmt.Errorf("point[%d] is not a list", i)
 		}
 		p, err := newPointFromCoords(coord)
 		if err != nil {
-			return ls, err
+			return nil, fmt.Errorf("point[%d]: %w", i, err)
 		}
 		ls = append(ls, p)
 	}
@@ -78,48 +79,62 @@ func stringProperties(properties map[string]any) map[string]string {
 	return result
 }
 
-func newPolygonFromCoords(coords []any) (Polygon, error) {
+func (p *parser) newPolygonFromCoords(coords []any) (Polygon, error) {
 	poly := Polygon{}
 
-	for _, part := range coords {
+	for i, part := range coords {
 		lsCoords, ok := part.([]any)
 		if !ok {
-			return poly, errors.New("polygon LineString not a list")
+			return nil, fmt.Errorf("ring[%d] is not a list", i)
 		}
 		if len(lsCoords) == 0 {
-			return nil, errors.New("empty ring in polygon")
+			return nil, fmt.Errorf("empty ring[%d] in polygon", i)
+		}
+		if len(lsCoords) < 4 {
+			return nil, fmt.Errorf("ring[%d] must have at least 4 points", i)
 		}
 		ls, err := newLineStringFromCoords(lsCoords)
 		if err != nil {
-			return poly, err
+			return nil, fmt.Errorf("ring[%d]: %w", i, err)
+		}
+		if ls[0] != ls[len(ls)-1] {
+			return nil, fmt.Errorf("ring[%d] is not closed", i)
 		}
 		poly = append(poly, ls)
+	}
+	geom, err := poly.Geom(p.g)
+	if err != nil {
+		return nil, err
+	}
+	defer p.g.Destroy(geom)
+	if !p.g.IsValid(geom) {
+		return nil, fmt.Errorf("invalid polygon: %s", p.g.ValidityReason(geom))
 	}
 	return poly, nil
 }
 
-func newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, error) {
+func (p *parser) newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, error) {
 	features := []Feature{}
 
-	for _, part := range coords {
+	for i, part := range coords {
 		polyCoords, ok := part.([]any)
 		if !ok {
-			return features, errors.New("multipolygon polygon not a list")
+			return nil, fmt.Errorf("polygon[%d] is not a list", i)
 		}
 		if len(polyCoords) == 0 {
-			return nil, errors.New("empty polygon in MultiPolygon")
+			return nil, fmt.Errorf("empty polygon[%d] in MultiPolygon", i)
 		}
-		poly, err := newPolygonFromCoords(polyCoords)
+		poly, err := p.newPolygonFromCoords(polyCoords)
 		if err != nil {
-			return features, err
+			return nil, fmt.Errorf("polygon[%d]: %w", i, err)
 		}
 		features = append(features, Feature{poly, nil})
 	}
 	return features, nil
 }
 
-// ParseGeoJSON returns WGS84 polygons, skipping null and empty geometries.
-// It returns an error if no usable polygons remain.
+// ParseGeoJSON returns valid WGS84 polygons, skipping null and empty geometries.
+// It returns an error for invalid polygons or if no usable polygons remain.
 func ParseGeoJSON(r io.Reader) ([]Feature, error) {
 	source := "GeoJSON"
 	if f, ok := r.(interface{ Name() string }); ok {
@@ -130,7 +145,8 @@ func ParseGeoJSON(r io.Reader) ([]Feature, error) {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 
-	var p parser
+	p := parser{g: geos.NewGeos()}
+	defer p.g.Finish()
 	polygons, err := p.polygonFeatures(&obj)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
@@ -145,6 +161,7 @@ func ParseGeoJSON(r io.Reader) ([]Feature, error) {
 }
 
 type parser struct {
+	g       *geos.Geos
 	skipped int
 }
 
@@ -161,9 +178,9 @@ func (p *parser) polygonFeatures(obj *object) ([]Feature, error) {
 			return nil, nil
 		}
 		if obj.Type == "MultiPolygon" {
-			return newMultiPolygonFeaturesFromCoords(obj.Coordinates)
+			return p.newMultiPolygonFeaturesFromCoords(obj.Coordinates)
 		}
-		poly, err := newPolygonFromCoords(obj.Coordinates)
+		poly, err := p.newPolygonFromCoords(obj.Coordinates)
 		return []Feature{{poly, nil}}, err
 	case "Feature":
 		// An explicit null is an unlocated feature. An omitted geometry is invalid.

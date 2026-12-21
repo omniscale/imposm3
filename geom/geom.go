@@ -135,44 +135,7 @@ func AsGeomElement(g *geos.Geos, geom *geos.Geom) (Geometry, error) {
 	return Geometry{Geom: geom, EWKB: ewkb}, nil
 }
 
-func geosRing(g *geos.Geos, ls geojson.LineString) (*geos.Geom, error) {
-	xy := make([]osm.Coord, len(ls))
-	for i, p := range ls {
-		xy[i] = osm.Coord{X: p.Long, Y: p.Lat}
-	}
-	coordSeq, err := g.CoordSeqFromXY(xy)
-	if err != nil {
-		return nil, err
-	}
-	return coordSeq.AsLinearRing(g)
-}
-
 // PolygonFromGeoJSON constructs an owned GEOS polygon.
 func PolygonFromGeoJSON(g *geos.Geos, polygon geojson.Polygon) (*geos.Geom, error) {
-	if len(polygon) == 0 {
-		return nil, errors.New("empty polygon")
-	}
-
-	shell, err := geosRing(g, polygon[0])
-	if err != nil {
-		return nil, err
-	}
-
-	holes := make([]*geos.Geom, len(polygon)-1)
-
-	for i, ls := range polygon[1:] {
-		hole, err := geosRing(g, ls)
-		if err != nil {
-			g.Destroy(shell)
-			g.DestroyAll(holes[:i])
-			return nil, err
-		}
-		holes[i] = hole
-	}
-
-	geom := g.Polygon(shell, holes)
-	if geom == nil {
-		return nil, errors.New("unable to create polygon")
-	}
-	return geom, nil
+	return polygon.Geom(g)
 }

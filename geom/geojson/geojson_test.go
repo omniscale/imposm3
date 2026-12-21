@@ -230,3 +230,52 @@ func TestMalformedGeometryInCollection(t *testing.T) {
 		}
 	}
 }
+
+func TestWGS84Bounds(t *testing.T) {
+	const world = `{"type":"Polygon","coordinates":[[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]]]}`
+	features, err := ParseGeoJSON(strings.NewReader(world))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := features[0].Polygon[0]
+	if ring[0] != (Point{-180, -90}) || ring[2] != (Point{180, 90}) {
+		t.Fatalf("changed WGS84 bounds: %v", ring)
+	}
+
+	for _, point := range []string{"[181,0]", "[-181,0]", "[0,91]", "[0,-91]"} {
+		input := `{"type":"FeatureCollection","features":[
+			{"type":"Feature","geometry":null},
+			{"type":"Feature","geometry":{"type":"MultiPolygon","coordinates":[
+				[[[0,0],[1,0],[1,1],[0,0]]],
+				[[[2,0],[3,0],` + point + `,[2,0]]]
+			]}}
+		]}`
+		features, err := ParseGeoJSON(strings.NewReader(input))
+		if err == nil || len(features) != 0 {
+			t.Fatalf("expected failure for %s, got %v, %v", point, features, err)
+		}
+		for _, want := range []string{"features[1]", "polygon[1]", point, "EPSG:4326"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q missing %q", err, want)
+			}
+		}
+	}
+}
+
+func TestInvalidPolygon(t *testing.T) {
+	for _, tc := range []struct{ name, coords, want string }{
+		{"short ring", `[[[0,0],[1,1],[0,0]]]`, "at least 4"},
+		{"open hole", `[[[0,0],[4,0],[4,4],[0,0]],[[1,0],[2,0],[2,1],[3,1]]]`, "ring[1] is not closed"},
+		{"self-intersection", `[[[0,0],[2,2],[0,2],[2,0],[0,0]]]`, "self-intersection"},
+		{"outside hole", `[[[0,0],[1,0],[1,1],[0,0]],[[2,2],[3,2],[3,3],[2,2]]]`, "hole"},
+		{"collapsed ring", `[[[0,0],[0,1],[0,2],[0,0]]]`, "invalid polygon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := `{"type":"Polygon","coordinates":` + tc.coords + `}`
+			_, err := ParseGeoJSON(strings.NewReader(input))
+			if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
