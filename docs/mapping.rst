@@ -331,6 +331,8 @@ Checks whether the geometry of the element intersects geometries from a provided
 
 Both columns use the same GeoJSON reader as ``-limitto``. It skips null geometries and empty polygon or multipolygon coordinate arrays with a warning. Loading the mapping fails if coordinates fall outside EPSG:4326 bounds, a polygon is invalid, or no usable polygons remain.
 
+Before projection to EPSG:3857, the reader clips polygons to the Web Mercator tile extent at about 85.05112878° north and south. It discards polygons entirely outside that extent and reports the counts in the same warning. Each remaining part retains the original feature properties.
+
 
 ::
 

@@ -2,12 +2,15 @@ package geojson
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/log"
+	"github.com/omniscale/imposm3/proj"
 )
 
 func TestParsePolygon(t *testing.T) {
@@ -277,5 +280,124 @@ func TestInvalidPolygon(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestMercatorClipping(t *testing.T) {
+	const input = `{"type":"FeatureCollection","features":[
+		{"type":"Feature","geometry":null},
+		{"type":"Feature","properties":{"name":"keep"},"geometry":{"type":"MultiPolygon","coordinates":[
+			[[[0,84],[2,86],[0,86],[0,84]]],
+			[[[0,-84],[2,-86],[0,-86],[0,-84]]],
+			[[[0,86],[2,86],[2,90],[0,86]]],
+			[[[0,-86],[2,-86],[2,-90],[0,-86]]]
+		]}}
+	]}`
+	var output bytes.Buffer
+	defer log.DefaultLogger.SetOutput(log.DefaultLogger.Writer())
+	log.DefaultLogger.SetOutput(&output)
+	features, originals, err := ParseGeoJSONForSRID(strings.NewReader(input), 3857)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(features) != 2 || len(originals) != 4 {
+		t.Fatalf("got %d projected and %d original polygons", len(features), len(originals))
+	}
+	const maxY = 20037508.342789244
+	// The diagonal from (0,84) to (2,86) reaches the cutoff at longitude 1.051...
+	wantX, _ := proj.WgsToMerc(mercatorMaxLat-84, 0)
+	for i, sign := range []float64{1, -1} {
+		f := features[i]
+		if f.Properties["name"] != "keep" || originals[i][0][1].Lat != sign*86 {
+			t.Errorf("lost properties or modified original polygon %d", i)
+		}
+		found := false
+		for _, pt := range f.Polygon[0] {
+			if !(math.Abs(pt.Lat) <= maxY+1e-6) {
+				t.Errorf("outside Web Mercator extent: %v", pt)
+			}
+			if math.Abs(pt.Long-wantX) < 1e-6 && math.Abs(pt.Lat-sign*maxY) < 1e-6 {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("missing diagonal intersection in %v", f.Polygon)
+		}
+	}
+	warning := output.String()
+	if strings.Count(warning, "[warn]") != 1 || !strings.Contains(warning, "skipped 1") ||
+		!strings.Contains(warning, "clipped 2") || !strings.Contains(warning, "discarded 2") {
+		t.Errorf("unexpected clipping warning: %q", warning)
+	}
+}
+
+func TestMercatorClippingPreservesHoles(t *testing.T) {
+	const input = `{"type":"Polygon","coordinates":[
+		[[0,83],[4,83],[4,90],[0,90],[0,83]],
+		[[1,84],[2,84],[2,84.5],[1,84.5],[1,84]]
+	]}`
+	features, _, err := ParseGeoJSONForSRID(strings.NewReader(input), 3857)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := geos.NewGeos()
+	defer g.Finish()
+	polygon, err := features[0].Polygon.Geom(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Destroy(polygon)
+	hole := g.Point(proj.WgsToMerc(1.5, 84.25))
+	defer g.Destroy(hole)
+	shell := g.Point(proj.WgsToMerc(3, 84.25))
+	defer g.Destroy(shell)
+	if !g.IsValid(polygon) || g.Contains(polygon, hole) || !g.Contains(polygon, shell) {
+		t.Fatalf("unexpected clipped polygon %s", g.AsWkt(polygon))
+	}
+}
+
+func TestMercatorClippingDropsBoundaryContact(t *testing.T) {
+	// The western leg intersects the extent in a polygon. The eastern leg
+	// only touches the edge, so GEOS can also return a line in the collection.
+	const input = `{"type":"Polygon","coordinates":[[
+		[0,84],[1,84],[1,86],[2,86],[2,85.0511287798066],[3,85.0511287798066],[3,87],[0,87],[0,84]
+	]]}`
+	features, _, err := ParseGeoJSONForSRID(strings.NewReader(input), 3857)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(features) != 1 {
+		t.Fatalf("got %d parts, want one polygon", len(features))
+	}
+	maxX, _ := proj.WgsToMerc(1, 0)
+	for _, pt := range features[0].Polygon[0] {
+		if pt.Long > maxX {
+			t.Errorf("retained boundary contact at %v", pt)
+		}
+	}
+}
+
+func TestMercatorExtent(t *testing.T) {
+	var output bytes.Buffer
+	defer log.DefaultLogger.SetOutput(log.DefaultLogger.Writer())
+	log.DefaultLogger.SetOutput(&output)
+	const inside = `{"type":"Polygon","coordinates":[[[0,-85.0511287798066],[1,0],[0,85.0511287798066],[0,-85.0511287798066]]]}`
+	if _, _, err := ParseGeoJSONForSRID(strings.NewReader(inside), 3857); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{
+		`{"type":"Polygon","coordinates":[[[0,86],[1,86],[1,88],[0,86]]]}`,
+		`{"type":"Polygon","coordinates":[[[0,-86],[1,-86],[1,-88],[0,-86]]]}`,
+		`{"type":"Polygon","coordinates":[[[0,85.0511287798066],[1,85.0511287798066],[1,86],[0,85.0511287798066]]]}`,
+	} {
+		if _, _, err := ParseGeoJSONForSRID(strings.NewReader(input), 3857); err == nil || !strings.Contains(err.Error(), "no usable polygons") {
+			t.Errorf("expected no usable polygons for %s, got %v", input, err)
+		}
+		if _, err := ParseGeoJSON(strings.NewReader(input)); err != nil {
+			t.Errorf("valid in WGS84: %v", err)
+		}
+	}
+	if output.Len() != 0 {
+		t.Errorf("unexpected warning: %s", output.String())
 	}
 }

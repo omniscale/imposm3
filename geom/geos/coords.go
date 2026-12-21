@@ -8,12 +8,45 @@ package geos
 import "C"
 import (
 	"math"
+	"runtime"
 
 	osm "github.com/omniscale/go-osm/v3"
 )
 
 type CoordSeq struct {
 	v *C.GEOSCoordSequence
+}
+
+// PolygonRings copies the exterior ring followed by any holes of a polygon.
+func (g *Geos) PolygonRings(polygon *Geom) ([][]osm.Coord, error) {
+	defer runtime.KeepAlive(polygon)
+	holes := int(C.GEOSGetNumInteriorRings_r(g.v, polygon.v))
+	if holes < 0 {
+		return nil, Error("unable to read polygon interior rings")
+	}
+	rings := make([][]osm.Coord, holes+1)
+	for i := range rings {
+		var ring *C.GEOSGeometry
+		if i == 0 {
+			ring = C.GEOSGetExteriorRing_r(g.v, polygon.v)
+		} else {
+			ring = C.GEOSGetInteriorRingN_r(g.v, polygon.v, C.int(i-1))
+		}
+		if ring == nil {
+			return nil, Error("unable to read polygon ring")
+		}
+		seq := C.GEOSGeom_getCoordSeq_r(g.v, ring)
+		var n C.uint
+		if seq == nil || C.GEOSCoordSeq_getSize_r(g.v, seq, &n) == 0 || n == 0 {
+			return nil, Error("unable to read polygon ring coordinates")
+		}
+		xy := make([]osm.Coord, n)
+		if C.GEOSCoordSeq_copyToBuffer_r(g.v, seq, (*C.double)(&xy[0].X), 0, 0) == 0 {
+			return nil, Error("unable to copy polygon ring coordinates")
+		}
+		rings[i] = xy
+	}
+	return rings, nil
 }
 
 // CoordSeqFromXY copies XY pairs into a two-dimensional GEOS coordinate sequence.

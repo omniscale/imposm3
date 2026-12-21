@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/log"
@@ -79,7 +80,7 @@ func stringProperties(properties map[string]any) map[string]string {
 	return result
 }
 
-func (p *parser) newPolygonFromCoords(coords []any) (Polygon, error) {
+func (p *parser) newPolygonFromCoords(coords []any) ([]Feature, error) {
 	poly := Polygon{}
 
 	for i, part := range coords {
@@ -110,7 +111,11 @@ func (p *parser) newPolygonFromCoords(coords []any) (Polygon, error) {
 	if !p.g.IsValid(geom) {
 		return nil, fmt.Errorf("invalid polygon: %s", p.g.ValidityReason(geom))
 	}
-	return poly, nil
+	p.originals = append(p.originals, poly)
+	if p.srid == 3857 {
+		return p.mercatorFeatures(poly, geom)
+	}
+	return []Feature{{Polygon: poly}}, nil
 }
 
 func (p *parser) newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, error) {
@@ -124,11 +129,11 @@ func (p *parser) newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, err
 		if len(polyCoords) == 0 {
 			return nil, fmt.Errorf("empty polygon[%d] in MultiPolygon", i)
 		}
-		poly, err := p.newPolygonFromCoords(polyCoords)
+		parts, err := p.newPolygonFromCoords(polyCoords)
 		if err != nil {
 			return nil, fmt.Errorf("polygon[%d]: %w", i, err)
 		}
-		features = append(features, Feature{poly, nil})
+		features = append(features, parts...)
 	}
 	return features, nil
 }
@@ -136,33 +141,61 @@ func (p *parser) newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, err
 // ParseGeoJSON returns valid WGS84 polygons, skipping null and empty geometries.
 // It returns an error for invalid polygons or if no usable polygons remain.
 func ParseGeoJSON(r io.Reader) ([]Feature, error) {
+	features, _, err := ParseGeoJSONForSRID(r, 4326)
+	return features, err
+}
+
+// ParseGeoJSONForSRID clips to the tile extent before projecting to EPSG:3857.
+// It also returns the original WGS84 polygons for cache buffering, including
+// those outside the extent. For EPSG:4326 the two results share coordinates.
+func ParseGeoJSONForSRID(r io.Reader, srid int) ([]Feature, []Polygon, error) {
+	if srid != 4326 && srid != 3857 {
+		return nil, nil, fmt.Errorf("unsupported GeoJSON target SRID %d", srid)
+	}
 	source := "GeoJSON"
 	if f, ok := r.(interface{ Name() string }); ok {
 		source = f.Name()
 	}
 	var obj object
 	if err := json.NewDecoder(r).Decode(&obj); err != nil {
-		return nil, fmt.Errorf("%s: %w", source, err)
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
 
-	p := parser{g: geos.NewGeos()}
+	p := parser{g: geos.NewGeos(), srid: srid}
 	defer p.g.Finish()
 	polygons, err := p.polygonFeatures(&obj)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", source, err)
+		return nil, nil, fmt.Errorf("%s: %w", source, err)
 	}
 	if len(polygons) == 0 {
-		return nil, fmt.Errorf("%s: no usable polygons", source)
+		if p.discarded > 0 {
+			return nil, nil, fmt.Errorf("%s: no usable polygons within the Web Mercator extent", source)
+		}
+		return nil, nil, fmt.Errorf("%s: no usable polygons", source)
 	}
+	var warnings []string
 	if p.skipped > 0 {
-		log.Printf("[warn] %s: skipped %d due to null or empty geometry", source, p.skipped)
+		warnings = append(warnings, fmt.Sprintf("skipped %d due to null or empty geometry", p.skipped))
 	}
-	return polygons, nil
+	if p.clipped > 0 {
+		warnings = append(warnings, fmt.Sprintf("clipped %d to the Web Mercator extent", p.clipped))
+	}
+	if p.discarded > 0 {
+		warnings = append(warnings, fmt.Sprintf("discarded %d outside the Web Mercator extent", p.discarded))
+	}
+	if len(warnings) > 0 {
+		log.Printf("[warn] %s: %s", source, strings.Join(warnings, ", "))
+	}
+	return polygons, p.originals, nil
 }
 
 type parser struct {
-	g       *geos.Geos
-	skipped int
+	g         *geos.Geos
+	srid      int
+	originals []Polygon
+	skipped   int
+	clipped   int
+	discarded int
 }
 
 func (p *parser) polygonFeatures(obj *object) ([]Feature, error) {
@@ -180,8 +213,7 @@ func (p *parser) polygonFeatures(obj *object) ([]Feature, error) {
 		if obj.Type == "MultiPolygon" {
 			return p.newMultiPolygonFeaturesFromCoords(obj.Coordinates)
 		}
-		poly, err := p.newPolygonFromCoords(obj.Coordinates)
-		return []Feature{{poly, nil}}, err
+		return p.newPolygonFromCoords(obj.Coordinates)
 	case "Feature":
 		// An explicit null is an unlocated feature. An omitted geometry is invalid.
 		if obj.Geometry == nil {

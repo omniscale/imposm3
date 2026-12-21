@@ -1,7 +1,10 @@
 package mapping
 
 import (
+	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v3"
@@ -148,6 +151,44 @@ func BenchmarkIntersectsField(b *testing.B) {
 	}
 	if b.N > 100 && hits < 1 {
 		b.Error("expected more hits than", hits)
+	}
+}
+
+func TestMercatorIntersectionColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "polar.geojson")
+	const input = `{"type":"Feature","properties":{"name":"north"},"geometry":{
+		"type":"Polygon","coordinates":[[[0,84],[1,84],[1,86],[3,86],[3,84],[4,84],[4,87],[0,87],[0,84]]]}}`
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(fmt.Appendf(nil, `tables:
+  places:
+    type: point
+    mapping: {place: [city]}
+    columns:
+      - {name: inside, type: geojson_intersects, args: {geojson: %q}}
+      - {name: area, type: geojson_intersects_feature, args: {geojson: %q, property: name}}
+`, path, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	g := geos.NewGeos()
+	defer g.Finish()
+	node := osm.Node{Element: osm.Element{Tags: osm.Tags{"place": "city"}}}
+	match := m.PointMatcher.MatchNode(&node)[0]
+	for _, tc := range []struct {
+		lon, lat float64
+		want     any
+	}{
+		{0.5, 85, "north"}, {3.5, 85, "north"}, {2, 85, nil}, {2, 86.5, nil},
+	} {
+		point := g.Point(proj.WgsToMerc(tc.lon, tc.lat))
+		row := match.Row(&node.Element, &geomp.Geometry{Geom: point, RowContext: g})
+		g.Destroy(point)
+		if row[0] != (tc.want != nil) || row[1] != tc.want {
+			t.Errorf("at (%g,%g) got %v, want [%t %v]", tc.lon, tc.lat, row, tc.want != nil, tc.want)
+		}
 	}
 }
 

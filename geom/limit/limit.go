@@ -11,7 +11,6 @@ import (
 	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/log"
-	"github.com/omniscale/imposm3/proj"
 )
 
 // Tile bbox into multiple sub-boxes, each of `width` size.
@@ -152,7 +151,7 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (_ *Limiter, 
 	}
 	defer f.Close()
 
-	features, err := geojson.ParseGeoJSON(f)
+	features, originals, err := geojson.ParseGeoJSONForSRID(f, targetSRID)
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +170,8 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (_ *Limiter, 
 	}()
 
 	if buffer != 0 {
-		for _, feature := range features {
-			geom, err := geomp.PolygonFromGeoJSON(g, feature.Polygon)
+		for _, polygon := range originals {
+			geom, err := geomp.PolygonFromGeoJSON(g, polygon)
 			if err != nil {
 				return nil, err
 			}
@@ -191,10 +190,6 @@ func NewFromGeoJSON(source string, buffer float64, targetSRID int) (_ *Limiter, 
 		}
 	}
 	for _, feature := range features {
-		if targetSRID != 4326 {
-			// transforms polygon in-place
-			transformPolygon(feature.Polygon, targetSRID)
-		}
 		geom, err := geomp.PolygonFromGeoJSON(g, feature.Polygon)
 		if err != nil {
 			return nil, err
@@ -462,16 +457,5 @@ func mergeGeometries(g *geos.Geos, geoms []*geos.Geom, geomType string) []*geos.
 		return nil
 	} else {
 		panic("unexpected geometry type" + geomType)
-	}
-}
-
-func transformPolygon(p geojson.Polygon, targetSRID int) {
-	if targetSRID != 3857 {
-		panic("transformation to non-4326/3856 not implemented")
-	}
-	for _, ls := range p {
-		for i := range ls {
-			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, ls[i].Lat)
-		}
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/omniscale/imposm3/geom/geojson"
 	"github.com/omniscale/imposm3/geom/geos"
 	"github.com/omniscale/imposm3/mapping/config"
-	"github.com/omniscale/imposm3/proj"
 )
 
 type feature struct {
@@ -52,7 +51,7 @@ func loadFeatures(field config.Column) (_ *featureSet, err error) {
 		return nil, err
 	}
 	defer f.Close()
-	jsonFeatures, err := geojson.ParseGeoJSON(f)
+	jsonFeatures, _, err := geojson.ParseGeoJSONForSRID(f, 3857)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +65,6 @@ func loadFeatures(field config.Column) (_ *featureSet, err error) {
 		}
 	}()
 	for _, f := range jsonFeatures {
-		// TODO make SRID configurable
-		transformPolygon(f.Polygon, 3857)
 		polygon, err := geom.PolygonFromGeoJSON(g, f.Polygon)
 		if err != nil {
 			return nil, err
@@ -148,16 +145,4 @@ func MakeIntersectsFeatureField(_ string, t ColumnType, field config.Column) (Ma
 
 func MakeIntersectsField(_ string, t ColumnType, field config.Column) (MakeValue, error) {
 	return newIntersectionColumn(t, field, nil)
-}
-
-// TODO duplicate of imposm3/geom/limit
-func transformPolygon(p geojson.Polygon, targetSRID int) {
-	if targetSRID != 3857 {
-		panic("transformation to non-4326/3856 not implemented")
-	}
-	for _, ls := range p {
-		for i := range ls {
-			ls[i].Long, ls[i].Lat = proj.WgsToMerc(ls[i].Long, ls[i].Lat)
-		}
-	}
 }

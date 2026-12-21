@@ -1,6 +1,9 @@
 package limit
 
 import (
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/omniscale/imposm3/geom/geos"
@@ -319,6 +322,32 @@ func TestClipperWithBuffer(t *testing.T) {
 		t.Fatal()
 	}
 
+}
+
+func TestMercatorLimitAndWGS84Buffer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "polar.geojson")
+	const input = `{"type":"Polygon","coordinates":[[[0,84],[2,84],[2,88],[0,88],[0,84]]]}`
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	g := geos.NewGeos()
+	defer g.Finish()
+	for _, tc := range []struct {
+		srid int
+		maxY float64
+	}{{3857, 20037508.342789244}, {4326, 88}} {
+		l, err := NewFromGeoJSON(path, 0.1, tc.srid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		if got := g.Bounds(l.geom).MaxY; math.Abs(got-tc.maxY) > 1e-6 {
+			t.Errorf("EPSG:%d max Y = %v, want %v", tc.srid, got, tc.maxY)
+		}
+		if !l.IntersectsBuffer(g, 1, 88.05) || l.IntersectsBuffer(g, 1, 88.2) {
+			t.Errorf("EPSG:%d cache buffer should use the original polygon", tc.srid)
+		}
+	}
 }
 
 func TestSplitParams(t *testing.T) {
