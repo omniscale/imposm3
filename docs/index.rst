@@ -4,7 +4,7 @@ Imposm
 Imposm is an importer for OpenStreetMap data. It reads PBF files and imports the data into PostgreSQL/PostGIS databases.
 It is designed to create databases that are optimized for rendering/tile/map-services.
 
-It is developed and supported by `Omniscale <http://omniscale.com>`_ and is released as open source under the `Apache Software License 2.0 <http://www.apache.org/licenses/LICENSE-2.0.html>`_. Imposm >=3 is a rewrite of Imposm 2 with even better performance and support for (minutely) diff updates.
+It is maintained by `Omniscale <https://omniscale.com/>`_ and is released as open source under the `Apache Software License 2.0 <http://www.apache.org/licenses/LICENSE-2.0.html>`_. Imposm >=3 is a rewrite of Imposm 2 with even better performance and support for (minutely) diff updates.
 
 
 Features
@@ -38,14 +38,16 @@ hstore support
 Support
 -------
 
-There is a `mailing list at Google Groups <http://groups.google.com/group/imposm>`_ for all questions. You can subscribe by sending an email to: imposm+subscribe@googlegroups.com
+We cannot provide end-user support. You can ask other Imposm users on the `mailing list at Google Groups <https://groups.google.com/g/imposm>`_. To subscribe, send an email to imposm+subscribe@googlegroups.com.
 
 Development
 -----------
 
 The source code is available at: https://github.com/omniscale/imposm3/
 
-You can report any issues at: https://github.com/omniscale/imposm3/issues
+Imposm is in maintenance mode. We use it in production and keep it up to date with changes to OpenStreetMap, PostgreSQL/PostGIS and other dependencies. We do not add new features or accept pull requests.
+
+If you find a bug, please report it on `GitHub <https://github.com/omniscale/imposm3/issues>`_ and describe how we can reproduce it.
 
 Contents
 --------

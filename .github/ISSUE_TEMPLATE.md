@@ -1,38 +1,32 @@
-<!--- Is this a bug? -->
-<!--- This issue tracker is only used for tracking bugs. Please use the mailing
-      list, if you have any question or need help.
-      See: https://imposm.org/docs/imposm3/latest/#support -->
+<!--
+We use the issue tracker for bug reports only.
+-->
 
-<!--- It is a bug! -->
-<!--- Please provide a general summary of the issue in the Title above -->
+## What happened?
 
-## Context
-<!--- Provide a more detailed introduction to the issue itself, and why you consider it to be a bug -->
+<!-- Please include the full error message, if any. -->
 
-## Expected Behavior
-<!--- Tell us what should happen -->
+## What did you expect to happen?
 
-## Actual Behavior
-<!--- Tell us what happens instead -->
+## How can we reproduce the bug?
 
-## Possible Fix
-<!--- Not obligatory, but suggest a fix or reason for the bug -->
+<!--
+Please include the commands you ran, your mapping file and any other
+configuration needed to reproduce the bug. Keep the example as small as
+possible and remove passwords from connection strings and logs.
 
-## Steps to Reproduce
-<!--- Provide a an unambiguous set of steps to reproduce this bug -->
-<!--- Include _minimal_ but _complete_ configurations and test datasets. -->
-<!--- Use https://gist.github.com to link to larger configurations. -->
-1.
-2.
-3.
-4.
+If possible, include a small OSM extract or a link to the data. Tell us
+the IDs of the affected nodes, ways or relations.
 
-## Context
-<!--- How has this bug affected you? What were you trying to accomplish? -->
+For problems with diff updates, please include the initial import command
+and the diff that caused the problem.
+-->
 
-## Your Environment
-<!--- Include as many relevant details about the environment you experienced the bug in -->
-* Version used:
-* Environment name and version (e.g. PostgreSQL x.y.z with PostGIS a.b.c):
-* Server type and version:
-* Operating System and version:
+## Environment
+
+* Imposm (`imposm version` or Git commit):
+* PostgreSQL version:
+* PostGIS version:
+* Operating system and version:
+
+<!-- If you built Imposm from source, please also include the versions of Go, GEOS and LevelDB. -->

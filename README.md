@@ -7,7 +7,7 @@ It is designed to create databases that are optimized for rendering (i.e. genera
 
 The development of Imposm is sponsored by [Omniscale](https://omniscale.com/).
 
-*Imposm is in production use by the authors. It is actively maintained, with a focus on resolving future incompatibilities with dependencies such as PostGIS. However, there is no capacity for end-user support, and no new features will be developed beyond its existing scope.*
+*Imposm is in maintenance mode. We use it in production and keep it up to date with changes to OpenStreetMap, PostgreSQL/PostGIS and other dependencies. We do not add new features or accept pull requests.*
 
 
 Features
@@ -178,14 +178,14 @@ The latest documentation can be found here: <http://imposm.org/docs/imposm3/late
 Support
 -------
 
-There is a [mailing list at Google Groups](http://groups.google.com/group/imposm) for all questions. You can subscribe by sending an email to: `imposm+subscribe@googlegroups.com`
+We cannot provide end-user support. You can ask other Imposm users on the [mailing list at Google Groups](https://groups.google.com/g/imposm). To subscribe, send an email to `imposm+subscribe@googlegroups.com`.
 
 Development
 -----------
 
 The source code is available at: <https://github.com/omniscale/imposm3/>
 
-You can report any issues at: <https://github.com/omniscale/imposm3/issues>
+If you find a bug, please report it on [GitHub](https://github.com/omniscale/imposm3/issues) and describe how we can reproduce it.
 
 License
 -------
