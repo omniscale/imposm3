@@ -122,6 +122,8 @@ Limit to
 
 You can limit the imported geometries to polygon boundaries. You can load the limit-to polygons from GeoJSON files. Line strings and polygons will be clipped exactly at the limit to geometry. The GeoJSON needs to be in EPSG:4326.
 
+Imposm skips features with ``"geometry": null`` and polygons or multipolygons with ``"coordinates": []``. It reports the number skipped in one warning per file load. A missing ``geometry`` member, missing or null coordinates, or a file with no usable polygons causes an error.
+
 ::
 
     imposm import -mapping mapping.yml -connection postgis://osm:osm@localhost/osm -read europe.osm.pbf -write -limitto germany.geojson

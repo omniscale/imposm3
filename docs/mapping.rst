@@ -329,6 +329,8 @@ Stores a number depending on a value, similar to ``enumerate``. However, ``categ
 
 Checks whether the geometry of the element intersects geometries from a provided GeoJSON file. ``geojson_intersects`` returns true if it intersects any geometry. ``geojson_intersects_feature`` returns a string property of the intersected feature.
 
+Both columns use the same GeoJSON reader as ``-limitto``. It skips null geometries and empty polygon or multipolygon coordinate arrays with a warning. Loading the mapping fails if no usable polygons remain.
+
 
 ::
 

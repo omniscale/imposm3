@@ -10,11 +10,11 @@ import (
 )
 
 type object struct {
-	Type        string         `json:"type"`
-	Features    []object       `json:"features"`
-	Geometry    *object        `json:"geometry"`
-	Coordinates []any          `json:"coordinates"`
-	Properties  map[string]any `json:"properties"`
+	Type        string          `json:"type"`
+	Features    []object        `json:"features"`
+	Geometry    json.RawMessage `json:"geometry"`
+	Coordinates []any           `json:"coordinates"`
+	Properties  map[string]any  `json:"properties"`
 }
 
 type Point struct {
@@ -86,6 +86,9 @@ func newPolygonFromCoords(coords []any) (Polygon, error) {
 		if !ok {
 			return poly, errors.New("polygon LineString not a list")
 		}
+		if len(lsCoords) == 0 {
+			return nil, errors.New("empty ring in polygon")
+		}
 		ls, err := newLineStringFromCoords(lsCoords)
 		if err != nil {
 			return poly, err
@@ -103,6 +106,9 @@ func newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, error) {
 		if !ok {
 			return features, errors.New("multipolygon polygon not a list")
 		}
+		if len(polyCoords) == 0 {
+			return nil, errors.New("empty polygon in MultiPolygon")
+		}
 		poly, err := newPolygonFromCoords(polyCoords)
 		if err != nil {
 			return features, err
@@ -112,40 +118,67 @@ func newMultiPolygonFeaturesFromCoords(coords []any) ([]Feature, error) {
 	return features, nil
 }
 
-// ParseGeoJSON parses geojson from reader and returns []Feature in WGS84 and
-// another []Feature tranformed in targetSRID.
+// ParseGeoJSON returns WGS84 polygons, skipping null and empty geometries.
+// It returns an error if no usable polygons remain.
 func ParseGeoJSON(r io.Reader) ([]Feature, error) {
-	decoder := json.NewDecoder(r)
-
-	obj := &object{}
-	err := decoder.Decode(obj)
-	if err != nil {
-		return nil, err
+	source := "GeoJSON"
+	if f, ok := r.(interface{ Name() string }); ok {
+		source = f.Name()
+	}
+	var obj object
+	if err := json.NewDecoder(r).Decode(&obj); err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 
-	polygons, err := constructPolygonFeatures(obj)
-
+	var p parser
+	polygons, err := p.polygonFeatures(&obj)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", source, err)
 	}
-
+	if len(polygons) == 0 {
+		return nil, fmt.Errorf("%s: no usable polygons", source)
+	}
+	if p.skipped > 0 {
+		log.Printf("[warn] %s: skipped %d due to null or empty geometry", source, p.skipped)
+	}
 	return polygons, nil
 }
 
-func constructPolygonFeatures(obj *object) ([]Feature, error) {
+type parser struct {
+	skipped int
+}
+
+func (p *parser) polygonFeatures(obj *object) ([]Feature, error) {
 	switch obj.Type {
-	case "Point":
+	case "Point", "LineString":
 		return nil, errors.New("only polygon or MultiPolygon are supported")
-	case "LineString":
-		return nil, errors.New("only polygon or MultiPolygon are supported")
-	case "Polygon":
+	case "Polygon", "MultiPolygon":
+		if obj.Coordinates == nil {
+			return nil, fmt.Errorf("missing or null coordinates for %s", obj.Type)
+		}
+		if len(obj.Coordinates) == 0 {
+			p.skipped++
+			return nil, nil
+		}
+		if obj.Type == "MultiPolygon" {
+			return newMultiPolygonFeaturesFromCoords(obj.Coordinates)
+		}
 		poly, err := newPolygonFromCoords(obj.Coordinates)
 		return []Feature{{poly, nil}}, err
-	case "MultiPolygon":
-		poly, err := newMultiPolygonFeaturesFromCoords(obj.Coordinates)
-		return poly, err
 	case "Feature":
-		features, err := constructPolygonFeatures(obj.Geometry)
+		// An explicit null is an unlocated feature. An omitted geometry is invalid.
+		if obj.Geometry == nil {
+			return nil, errors.New("missing geometry")
+		}
+		var geometry *object
+		if err := json.Unmarshal(obj.Geometry, &geometry); err != nil {
+			return nil, fmt.Errorf("geometry: %w", err)
+		}
+		if geometry == nil {
+			p.skipped++
+			return nil, nil
+		}
+		features, err := p.polygonFeatures(geometry)
 		if err != nil {
 			return nil, err
 		}
@@ -153,14 +186,14 @@ func constructPolygonFeatures(obj *object) ([]Feature, error) {
 		for i := range features {
 			features[i].Properties = properties
 		}
-		return features, err
+		return features, nil
 	case "FeatureCollection":
 		features := make([]Feature, 0)
 
-		for _, obj := range obj.Features {
-			f, err := constructPolygonFeatures(&obj)
+		for i := range obj.Features {
+			f, err := p.polygonFeatures(&obj.Features[i])
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("features[%d]: %w", i, err)
 			}
 			features = append(features, f...)
 		}
