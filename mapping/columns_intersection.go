@@ -3,6 +3,7 @@ package mapping
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -37,7 +38,7 @@ func (s *featureSet) close() {
 	s.features = nil
 }
 
-func loadFeatures(field config.Column, srid int) (_ *featureSet, err error) {
+func loadFeatures(field config.Column, srid int, baseDir string) (_ *featureSet, err error) {
 	filename, ok := field.Args["geojson"]
 	if !ok {
 		return nil, errors.New("missing geojson in args for geojson_feature_intersections")
@@ -45,6 +46,9 @@ func loadFeatures(field config.Column, srid int) (_ *featureSet, err error) {
 	path, ok := filename.(string)
 	if !ok {
 		return nil, errors.New("geojson in args for geojson_feature_intersections not a string")
+	}
+	if baseDir != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(baseDir, path)
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -118,10 +122,12 @@ func (c *intersectionColumn) value(_ string, _ *osm.Element, geom *geom.Geometry
 
 func newIntersectionColumn(t ColumnType, field config.Column, property *string) (MakeValue, error) {
 	srid := defaultSRID
+	var baseDir string
 	if t.owner != nil {
 		srid = t.owner.srid
+		baseDir = t.owner.baseDir
 	}
-	set, err := loadFeatures(field, srid)
+	set, err := loadFeatures(field, srid, baseDir)
 	if err != nil {
 		return nil, err
 	}

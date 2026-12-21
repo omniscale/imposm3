@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -154,14 +155,8 @@ func BenchmarkIntersectsField(b *testing.B) {
 	}
 }
 
-func TestIntersectionColumnSRID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "polar.geojson")
-	const input = `{"type":"Feature","properties":{"name":"north"},"geometry":{
-		"type":"Polygon","coordinates":[[[0,84],[1,84],[1,86],[3,86],[3,84],[4,84],[4,87],[0,87],[0,84]]]}}`
-	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
-		t.Fatal(err)
-	}
-	data := fmt.Appendf(nil, `tables:
+func intersectionMappingYAML(path string) []byte {
+	return fmt.Appendf(nil, `tables:
   places:
     type: point
     mapping: {place: [city]}
@@ -169,6 +164,47 @@ func TestIntersectionColumnSRID(t *testing.T) {
       - {name: inside, type: geojson_intersects, args: {geojson: %q}}
       - {name: area, type: geojson_intersects_feature, args: {geojson: %q, property: name}}
 `, path, path)
+}
+
+func TestIntersectionColumnPaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "areas.geojson")
+	const areas = `{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}`
+	if err := os.WriteFile(path, []byte(areas), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		wantErr    error
+	}{
+		{"relative to mapping", "areas.geojson", nil},
+		{"absolute", path, nil},
+		{"only in working directory", "be_nl_bounds.geojson", os.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := filepath.Join(dir, "mapping.yml")
+			if err := os.WriteFile(filename, intersectionMappingYAML(tc.path), 0644); err != nil {
+				t.Fatal(err)
+			}
+			m, err := FromFile(filename)
+			if m != nil {
+				m.Close()
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestIntersectionColumnSRID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "polar.geojson")
+	const input = `{"type":"Feature","properties":{"name":"north"},"geometry":{
+		"type":"Polygon","coordinates":[[[0,84],[1,84],[1,86],[3,86],[3,84],[4,84],[4,87],[0,87],[0,84]]]}}`
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	data := intersectionMappingYAML(path)
 	g := geos.NewGeos()
 	defer g.Finish()
 	node := osm.Node{Element: osm.Element{Tags: osm.Tags{"place": "city"}}}

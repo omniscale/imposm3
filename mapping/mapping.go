@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 
@@ -88,6 +89,7 @@ const defaultSRID = 3857
 
 type Mapping struct {
 	srid                  int
+	baseDir               string
 	intersectionColumns   []*intersectionColumn
 	Conf                  config.Mapping
 	PointMatcher          NodeMatcher
@@ -102,12 +104,13 @@ func FromFile(filename string) (*Mapping, error) {
 }
 
 // FromFileForSRID loads a mapping for geometries in the given import SRID.
+// Relative GeoJSON paths resolve from the mapping file's directory.
 func FromFileForSRID(filename string, srid int) (*Mapping, error) {
 	b, err := os.ReadFile(filename)
 	if err != nil {
 		return nil, err
 	}
-	return NewForSRID(b, srid)
+	return newMapping(b, srid, filepath.Dir(filename))
 }
 
 func New(b []byte) (*Mapping, error) {
@@ -115,8 +118,13 @@ func New(b []byte) (*Mapping, error) {
 }
 
 // NewForSRID builds a mapping with GeoJSON intersection columns in the import SRID.
+// Relative GeoJSON paths resolve from the working directory.
 func NewForSRID(b []byte, srid int) (*Mapping, error) {
-	mapping := Mapping{srid: srid}
+	return newMapping(b, srid, "")
+}
+
+func newMapping(b []byte, srid int, baseDir string) (*Mapping, error) {
+	mapping := Mapping{srid: srid, baseDir: baseDir}
 	err := yaml.Unmarshal(b, &mapping.Conf)
 	if err != nil {
 		return nil, err

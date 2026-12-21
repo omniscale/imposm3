@@ -2,7 +2,6 @@ package test
 
 import (
 	"database/sql"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,16 +24,16 @@ func TestGeoJSONIntersections4326(t *testing.T) {
 		t.Fatal(err)
 	}
 	mappingFile := filepath.Join(dir, "mapping.yml")
-	mapping := fmt.Appendf(nil, `tables:
+	mapping := []byte(`tables:
   pois:
     type: point
     mapping: {amenity: [shop]}
     columns:
       - {name: osm_id, type: id}
       - {name: geometry, type: geometry}
-      - {name: inside, type: geojson_intersects, args: {geojson: %q}}
-      - {name: area, type: geojson_intersects_feature, args: {geojson: %q, property: name}}
-`, path, path)
+      - {name: inside, type: geojson_intersects, args: {geojson: areas.geojson}}
+      - {name: area, type: geojson_intersects_feature, args: {geojson: areas.geojson, property: name}}
+`)
 	if err := os.WriteFile(mappingFile, mapping, 0644); err != nil {
 		t.Fatal(err)
 	}
