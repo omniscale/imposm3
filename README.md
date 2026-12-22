@@ -76,9 +76,12 @@ Installation
 
 [Binary releases are available at GitHub.](https://github.com/omniscale/imposm3/releases)
 
-These builds are for x86 64bit Linux and require *no* further dependencies. Download, untar and start `imposm`.
-Binaries are compatible with Debian 10 and other distributions from 2022 or
-newer. You can build from source if you need to support older distributions.
+The x86-64 Linux binaries require glibc 2.34 or newer and a version of libstdc++
+that provides `GLIBCXX_3.4.30` (GCC 12 or newer). Debian 12, Ubuntu 22.04,
+Fedora 36, RHEL 10 and newer versions of these distributions meet these requirements.
+
+Extract the archive and run `imposm`. Keep the bundled `lib/` directory next to
+the binary. For older distributions, you can [build from source](#source).
 
 ### Source
 
