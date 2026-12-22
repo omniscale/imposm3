@@ -9,6 +9,9 @@ import (
 const pole = 6378137 * math.Pi // 20037508.342789244
 
 func WgsToMerc(long, lat float64) (x, y float64) {
+	// Keep the poles finite while preserving geometries beyond the tile extent.
+	const maxLat = 89.99
+	lat = min(maxLat, max(-maxLat, lat))
 	x = long * pole / 180.0
 	y = math.Log(math.Tan((90.0+lat)*math.Pi/360.0)) / math.Pi * pole
 	return x, y

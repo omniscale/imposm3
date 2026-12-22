@@ -17,6 +17,27 @@ func TestWgsToMerc(t *testing.T) {
 	}
 }
 
+func TestWgsToMercPoles(t *testing.T) {
+	for _, tt := range []struct{ lat, want float64 }{
+		{-90, -89.99},
+		{-89.995, -89.99},
+		{-89, -89},
+		{89, 89},
+		{89.995, 89.99},
+		{90, 89.99},
+	} {
+		x, y := WgsToMerc(0, tt.lat)
+		if math.IsNaN(y) || math.IsInf(y, 0) {
+			t.Errorf("latitude %v projected to %v", tt.lat, y)
+			continue
+		}
+		_, lat := MercToWgs(x, y)
+		if math.Abs(lat-tt.want) > 1e-10 {
+			t.Errorf("latitude %v round-tripped to %v, want %v", tt.lat, lat, tt.want)
+		}
+	}
+}
+
 func TestMercToWgs(t *testing.T) {
 	long, lat := MercToWgs(0, 0)
 	if long != 0 || lat != 0 {
