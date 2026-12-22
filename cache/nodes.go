@@ -15,6 +15,7 @@ type NodesCache struct {
 func newNodesCache(path string, opts openOptions) (*NodesCache, error) {
 	cache := NodesCache{}
 	cache.options = &globalCacheOptions.Nodes
+	cache.format = coordinateFormat
 	err := cache.open(path, opts)
 	if err != nil {
 		return nil, err

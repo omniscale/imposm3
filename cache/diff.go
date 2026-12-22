@@ -282,39 +282,12 @@ type bunchRefCache struct {
 func newRefIndex(path string, opts *cacheOptions, openOpts openOptions) (*bunchRefCache, error) {
 	index := bunchRefCache{}
 	index.options = opts
+	index.format = reverseIndexFormat
 	err := index.open(path, openOpts)
 	if err != nil {
 		return nil, err
 	}
-
-	if err := index.checkFormat(); err != nil {
-		index.cache.Close()
-		return nil, err
-	}
 	return &index, nil
-}
-
-// The two value formats can decode the same bytes differently. Identify the
-// format once per LevelDB, under a key distinct from every 8-byte bunch key.
-func (index *bunchRefCache) checkFormat() error {
-	const format = "grouped-parents-v1"
-	key := []byte("format")
-	value, err := index.get(key)
-	if err != nil || string(value) == format {
-		return err
-	}
-	if value == nil {
-		it := index.db.NewIterator(index.ro)
-		defer it.Close()
-		it.SeekToFirst()
-		if err := it.GetError(); err != nil {
-			return index.storeError("checking format of", err)
-		}
-		if !it.Valid() {
-			return index.put(key, []byte(format))
-		}
-	}
-	return fmt.Errorf("unsupported reverse-index format in %s: rebuild with import -write -diff", index.path)
 }
 
 type CoordsRefIndex struct {

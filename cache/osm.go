@@ -167,8 +167,15 @@ func (c *OSMCache) FirstMemberIsCached(members []osm.Member) (bool, error) {
 	return true, nil
 }
 
+const (
+	formatKey          = "format" // distinct from every 8-byte ID key
+	coordinateFormat   = "coordinates-v1"
+	reverseIndexFormat = "grouped-parents-v1"
+)
+
 type cache struct {
 	path    string
+	format  string
 	db      *levigo.DB
 	options *cacheOptions
 	cache   *levigo.Cache
@@ -230,8 +237,37 @@ func (c *cache) open(path string, openOpts openOptions) error {
 	c.db = db
 	c.wo = levigo.NewWriteOptions()
 	c.ro = levigo.NewReadOptions()
-
+	if c.format != "" {
+		if err := c.checkFormat(); err != nil {
+			c.Close()
+			return err
+		}
+	}
 	return nil
+}
+
+// Only mark empty stores. Older records can decode successfully with different values.
+func (c *cache) checkFormat() error {
+	key := []byte(formatKey)
+	value, err := c.get(key)
+	if err != nil || string(value) == c.format {
+		return err
+	}
+	if value == nil {
+		it := c.db.NewIterator(c.ro)
+		defer it.Close()
+		it.SeekToFirst()
+		if err := it.GetError(); err != nil {
+			return c.storeError("checking format of", err)
+		}
+		if !it.Valid() {
+			return c.put(key, []byte(c.format))
+		}
+	}
+	if c.format == reverseIndexFormat {
+		return fmt.Errorf("unsupported reverse-index format in %s: rebuild with import -write -diff", c.path)
+	}
+	return fmt.Errorf("unsupported coordinate format in %s: rebuild from PBF with import -read in a new cache directory or use -overwritecache", c.path)
 }
 
 func idToKeyBuf(id int64) []byte {
@@ -300,6 +336,9 @@ func iterate[T any](ctx context.Context, fail func(error), c *cache, capacity in
 		for it.SeekToFirst(); it.Valid() && ctx.Err() == nil; it.Next() {
 			key := it.Key()
 			if len(key) != 8 {
+				if c.format != "" && string(key) == formatKey {
+					continue
+				}
 				fail(fmt.Errorf("iterating %s: invalid element key length %d", c.path, len(key)))
 				return
 			}

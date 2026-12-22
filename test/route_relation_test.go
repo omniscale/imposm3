@@ -105,7 +105,7 @@ func TestRouteRelation(t *testing.T) {
 			t.Fatal(rows)
 		}
 		g := ts.g.FromWkt(rows[0]["wkt"])
-		if math.Abs(g.Length()-111.32448543701321) > 0.00000001 {
+		if math.Abs(g.Length()-111.31949079327357) > 0.00000001 {
 			t.Fatal(g.Length())
 		}
 
@@ -140,7 +140,7 @@ func TestRouteRelation(t *testing.T) {
 			t.Fatal(rows)
 		}
 		g := ts.g.FromWkt(rows[0]["wkt"])
-		if math.Abs(g.Length()-184.97560221624542) > 0.00000001 {
+		if math.Abs(g.Length()-184.97507653944194) > 0.00000001 {
 			t.Fatal(g.Length())
 		}
 

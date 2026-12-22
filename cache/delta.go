@@ -89,6 +89,7 @@ type DeltaCoordsCache struct {
 func newDeltaCoordsCache(path string, opts openOptions) (*DeltaCoordsCache, error) {
 	coordsCache := DeltaCoordsCache{}
 	coordsCache.options = &globalCacheOptions.Coords.cacheOptions
+	coordsCache.format = coordinateFormat
 	// Packed coordinate bunches gain little from further compression.
 	opts.snappy = false
 	err := coordsCache.open(path, opts)

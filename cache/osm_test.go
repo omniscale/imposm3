@@ -31,7 +31,7 @@ func TestUpdateLegacyCache(t *testing.T) {
 	check(c.Open())
 	check(idx.Open())
 
-	// Seed coords and ways with the encoding used before bitmaps and ZigZag way refs.
+	// Use the original count/delta ID header and the older way ref encoding.
 	const coordBase int64 = 992
 	coords := make([]binary.CoordEntry, 32)
 	for i := range coords {
@@ -106,6 +106,47 @@ func TestUpdateLegacyCache(t *testing.T) {
 	}
 }
 
+func TestCoordinateCacheFormat(t *testing.T) {
+	for _, store := range []string{"coords", "nodes"} {
+		for _, version := range []string{"unmarked", "unknown"} {
+			t.Run(store+"/"+version, func(t *testing.T) {
+				c := NewOSMCache(t.TempDir())
+				if err := c.Open(); err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				db := &c.Coords.cache
+				if store == "nodes" {
+					db = &c.Nodes.cache
+				}
+				key := []byte("format")
+				if got, err := db.get(key); err != nil || string(got) != "coordinates-v1" {
+					t.Fatalf("format = %q, error %v", got, err)
+				}
+				if version == "unmarked" {
+					if err := db.put(idToKeyBuf(0), []byte{1}); err != nil {
+						t.Fatal(err)
+					}
+					if err := db.delete(key); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := db.put(key, []byte(version)); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+				for _, open := range []func() error{c.OpenExisting, c.Open} {
+					err := open()
+					if err == nil || !strings.Contains(err.Error(), db.path) || !strings.Contains(err.Error(), "-read") {
+						t.Fatalf("opening %s %s cache: %v", version, store, err)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestCacheSnappy(t *testing.T) {
 	key := []byte("record")
 	value := bytes.Repeat([]byte("compressible cache data"), 4096)
@@ -123,7 +164,7 @@ func TestCacheSnappy(t *testing.T) {
 		}
 		return size < uint64(len(value)/2)
 	}
-	// Seed coords as an older binary would. Source builds can link LevelDB
+	// Seed coords with a compressed block. Source builds can link LevelDB
 	// without Snappy, so check whether the native library compressed the block.
 	dir := t.TempDir()
 	opts := levigo.NewOptions()
@@ -135,6 +176,9 @@ func TestCacheSnappy(t *testing.T) {
 		t.Fatal(err)
 	}
 	nativeSnappy := compressed(reference)
+	if err := reference.Put(wo, []byte(formatKey), []byte(coordinateFormat)); err != nil {
+		t.Fatal(err)
+	}
 	reference.Close()
 
 	for _, snappy := range []bool{false, true} {
@@ -407,6 +451,40 @@ func TestIDs(t *testing.T) {
 		prevKey = string(buf)
 	}
 
+}
+
+func TestNodeIteratorSkipsOnlyFormatKey(t *testing.T) {
+	nodes, err := newNodesCache(t.TempDir(), openOptions{createIfMissing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nodes.Close()
+	// The format key sorts between these two IDs.
+	ids := []int64{42, math.MaxInt64}
+	for _, id := range ids {
+		n := mknode(id)
+		n.Tags = osm.Tags{"place": "city"}
+		if err := nodes.PutNode(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []int64
+	for node := range nodes.Iter() {
+		got = append(got, node.ID)
+	}
+	if !slices.Equal(got, ids) {
+		t.Fatalf("node IDs = %v, want %v", got, ids)
+	}
+	if err := nodes.put([]byte("broken"), []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, fail := context.WithCancelCause(t.Context())
+	defer fail(nil)
+	for range nodes.IterContext(ctx, fail) {
+	}
+	if err := context.Cause(ctx); err == nil || !strings.Contains(err.Error(), "invalid element key") {
+		t.Fatalf("iterator error = %v", err)
+	}
 }
 
 func TestIterReportsCorruptElement(t *testing.T) {

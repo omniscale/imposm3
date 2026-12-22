@@ -189,6 +189,12 @@
   </modify>
 
 
+  <modify>
+    <node id="80001" version="2" timestamp="2011-11-11T00:11:11Z" lat="50.4177557" lon="16.9740103">
+      <tag k="place" v="village"/>
+    </node>
+  </modify>
+
   <!-- test if additional create inserts duplicate elements (checks #66) -->
   <create>
     <node id="201001" version="1" timestamp="2011-11-11T00:11:11Z" lat="32" lon="10"/>

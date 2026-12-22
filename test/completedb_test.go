@@ -350,7 +350,7 @@ func TestComplete(t *testing.T) {
 			{"osm_roads", 15002, Missing, nil},
 			{"osm_landusages", -15001, "park", nil},
 		})
-		ts.assertGeomArea(t, checkElem{"osm_landusages", -15001, "park", nil}, 9816216452)
+		ts.assertGeomArea(t, checkElem{"osm_landusages", -15001, "park", nil}, 9816212157)
 	})
 
 	t.Run("MergeOuterMultipolygonWay1", func(t *testing.T) {
@@ -359,7 +359,7 @@ func TestComplete(t *testing.T) {
 			{"osm_landusages", -16001, "park", nil},
 			{"osm_roads", 16002, "residential", nil},
 		})
-		ts.assertGeomArea(t, checkElem{"osm_landusages", -16001, "park", nil}, 12779350582)
+		ts.assertGeomArea(t, checkElem{"osm_landusages", -16001, "park", nil}, 12779346329)
 	})
 
 	t.Run("BrokenMultipolygonWays", func(t *testing.T) {
@@ -539,7 +539,7 @@ func TestComplete(t *testing.T) {
 	t.Run("RelationUpdatedByNode", func(t *testing.T) {
 		// Relations was updated after modified node.
 
-		ts.assertGeomArea(t, checkElem{"osm_buildings", -52121, "yes", nil}, 13653930440.868315)
+		ts.assertGeomArea(t, checkElem{"osm_buildings", -52121, "yes", nil}, 13653930370)
 	})
 
 	t.Run("InvalidPolygonNotInserted", func(t *testing.T) {
@@ -605,6 +605,30 @@ func TestComplete(t *testing.T) {
 		})
 	})
 
+	checkSharedNode := func(t *testing.T, lon, lat float64) {
+		t.Helper()
+		schema := ts.dbschemaProduction()
+		var x, y float64
+		var coincident bool
+		err := ts.db.QueryRow(`SELECT ST_X(p.geometry), ST_Y(p.geometry),
+			ST_Equals(p.geometry, ST_StartPoint(w.geometry))
+			FROM `+schema+`.osm_places p, `+schema+`.osm_roads w
+			WHERE p.osm_id = 80001 AND w.osm_id = 80051`).Scan(&x, &y, &coincident)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantX, wantY := proj.WgsToMerc(lon, lat)
+		if x != wantX || y != wantY || !coincident {
+			t.Errorf("node (%v, %v), want (%v, %v), matches way endpoint: %t", x, y, wantX, wantY, coincident)
+		}
+		idx := ts.diffCache(t)
+		defer idx.Close()
+		assertRefs(t, idx.Coords.GetRefs, 80001, 80051)
+	}
+	t.Run("SharedNodeAfterImport", func(t *testing.T) {
+		checkSharedNode(t, 16.9740102, 50.4177556)
+	})
+
 	t.Run("EnumerateKey", func(t *testing.T) {
 		// Enumerate from key.
 		ts.assertRecords(t, []checkElem{
@@ -657,6 +681,10 @@ func TestComplete(t *testing.T) {
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatalf("unnumbered diff changed checkpoint from %q to %q: %v", before, after, err)
 		}
+	})
+
+	t.Run("SharedNodeAfterDiff", func(t *testing.T) {
+		checkSharedNode(t, 16.9740103, 50.4177557)
 	})
 
 	t.Run("DiffGapRecovery", func(t *testing.T) {
@@ -831,8 +859,8 @@ func TestComplete(t *testing.T) {
 		ts.assertCachedWay(t, cache, 14001)
 		ts.assertCachedWay(t, cache, 14011)
 
-		ts.assertGeomArea(t, checkElem{"osm_waterareas", 14011, "water", nil}, 26672019779)
-		ts.assertGeomArea(t, checkElem{"osm_landusages", -14001, "park", nil}, 10373697182)
+		ts.assertGeomArea(t, checkElem{"osm_waterareas", 14011, "water", nil}, 26672022534)
+		ts.assertGeomArea(t, checkElem{"osm_landusages", -14001, "park", nil}, 10373692647)
 
 		ts.assertRecords(t, []checkElem{
 			{"osm_waterareas", -14011, Missing, nil},
@@ -852,7 +880,7 @@ func TestComplete(t *testing.T) {
 			{"osm_landusages", 15001, Missing, nil},
 			{"osm_roads", 15002, "residential", nil},
 		})
-		ts.assertGeomArea(t, checkElem{"osm_landusages", -15001, "park", nil}, 9816216452)
+		ts.assertGeomArea(t, checkElem{"osm_landusages", -15001, "park", nil}, 9816212157)
 	})
 
 	t.Run("MergeOuterMultipolygonWay2", func(t *testing.T) {
@@ -877,7 +905,7 @@ func TestComplete(t *testing.T) {
 			{"osm_landusages", 16001, Missing, nil},
 			{"osm_roads", 16002, Missing, nil},
 		})
-		ts.assertGeomArea(t, checkElem{"osm_landusages", -16001, "park", nil}, 12779350582)
+		ts.assertGeomArea(t, checkElem{"osm_landusages", -16001, "park", nil}, 12779346329)
 	})
 
 	t.Run("WayWithInvalidLayerUpdate", func(t *testing.T) {
@@ -972,7 +1000,7 @@ func TestComplete(t *testing.T) {
 	t.Run("RelationUpdatedByNode2", func(t *testing.T) {
 		// Relations was updated after modified node.
 
-		ts.assertGeomArea(t, checkElem{"osm_buildings", -52121, "yes", nil}, 16276875196.653734)
+		ts.assertGeomArea(t, checkElem{"osm_buildings", -52121, "yes", nil}, 16276874827)
 	})
 
 	t.Run("InvalidPolygonUpdatedByNode", func(t *testing.T) {

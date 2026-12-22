@@ -1084,6 +1084,17 @@
   </node>
   <node id="70002" version="1" timestamp="2011-11-11T00:11:11Z" lat="0.02" lon="20.00"/>
 
+  <!-- A tagged node and a way endpoint must stay coincident after a node-only diff. -->
+  <node id="80001" version="1" timestamp="2011-11-11T00:11:11Z" lat="50.4177556" lon="16.9740102">
+    <tag k="place" v="village"/>
+  </node>
+  <node id="80002" version="1" timestamp="2011-11-11T00:11:11Z" lat="50.4243161" lon="16.9660466"/>
+  <way id="80051" version="1" timestamp="2011-11-11T00:11:11Z">
+    <nd ref="80001"/>
+    <nd ref="80002"/>
+    <tag k="highway" v="residential"/>
+  </way>
+
   <node id="100001" version="1" timestamp="2011-11-11T00:11:11Z" lat="80.01" lon="-40.00"/>
   <node id="100002" version="1" timestamp="2011-11-11T00:11:11Z" lat="80.00" lon="-40.01"/>
   <node id="100003" version="1" timestamp="2011-11-11T00:11:11Z" lat="80.01" lon="-40.02"/>

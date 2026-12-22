@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 
 	osm "github.com/omniscale/go-osm/v3"
@@ -48,13 +49,46 @@ func TestMarshalDeltaCoords(t *testing.T) {
 	compareNodes(t, nodes, nodes2)
 }
 
+func TestOSMCoordinatePrecision(t *testing.T) {
+	coords := []CoordEntry{
+		{ID: 1, Coord: osm.Coord{X: 16.9740102, Y: 50.4177556}},
+		{ID: 2, Coord: osm.Coord{X: 16.9660466, Y: 50.4243161}},
+		{ID: 3, Coord: osm.Coord{X: -0.1782663, Y: 51.4182745}},
+		{ID: 4, Coord: osm.Coord{X: -0.0000001, Y: 0.0000001}},
+		{ID: 5, Coord: osm.Coord{X: -180, Y: 90}},
+		{ID: 6, Coord: osm.Coord{X: 0, Y: -90}},
+		{ID: 7, Coord: osm.Coord{X: 180, Y: 0}},
+	}
+	for _, entry := range coords {
+		data, err := MarshalNode(&osm.Node{Coord: entry.Coord})
+		if err != nil {
+			t.Fatal(err)
+		}
+		node, err := UnmarshalNode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if node.Coord != entry.Coord {
+			t.Errorf("node got %v, want %v", node.Coord, entry.Coord)
+		}
+	}
+	bunch := IDBunch{Size: 32}
+	got, err := bunch.UnmarshalCoords(bunch.MarshalCoords(coords, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, coords) {
+		t.Errorf("way coordinates got %v, want %v", got, coords)
+	}
+}
+
 func TestDeltaCoordsCacheFormat(t *testing.T) {
 	coords := []CoordEntry{
 		{ID: 17, Coord: osm.Coord{X: 12, Y: -45}},
 		{ID: 26, Coord: osm.Coord{X: 11, Y: -43}},
 	}
-	// Written by Imposm 835710d with the same two nodes.
-	const packed = "0222128ea2c48811bfadb00bfeffffff0b84dbe016"
+	// coordinates-v1 stores 1920000000, -10000000 and 1350000000, 20000000.
+	const packed = "022212808087a70effd9c40980f6ba870a80b48913"
 	buf := MarshalDeltaNodes(coords, nil)
 	if got := hex.EncodeToString(buf); got != packed {
 		t.Fatalf("encoded coordinates = %s, want %s", got, packed)

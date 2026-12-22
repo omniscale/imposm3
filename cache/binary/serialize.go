@@ -2,18 +2,23 @@ package binary
 
 import (
 	"fmt"
+	"math"
 
 	osm "github.com/omniscale/go-osm/v3"
 )
 
-const coordFactor float64 = 11930464.7083 // ((2<<31)-1)/360.0
+// Store OSM's seven decimal places with an offset for the unsigned cache fields.
+const (
+	coordFactor = 1e7
+	coordOffset = 180 * coordFactor
+)
 
 func CoordToInt(coord float64) uint32 {
-	return uint32((coord + 180.0) * coordFactor)
+	return uint32(math.Round(coord*coordFactor) + coordOffset)
 }
 
 func IntToCoord(coord uint32) float64 {
-	return float64((float64(coord) / coordFactor) - 180.0)
+	return (float64(coord) - coordOffset) / coordFactor
 }
 
 func MarshalNode(node *osm.Node) ([]byte, error) {

@@ -77,7 +77,8 @@ func decodeCoordinate(raw, offset, granularity int64) (float64, bool) {
 	if high != 0 || low > room {
 		return 0, false
 	}
-	return 1e-9 * float64(offset+raw*granularity), true
+	// Dividing by the exact 1e9 rounds only once, matching XML/OSC parsing.
+	return float64(offset+raw*granularity) / 1e9, true
 }
 
 func setNodeCoordinates(node *osm.Node, lat, lon int64, block *osmpbf.PrimitiveBlock) error {
