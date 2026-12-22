@@ -161,13 +161,16 @@ For more options see:
     imposm import -help
 
 
-Imposm uses pgx's connection defaults. With no host configured, pgx looks for a local Unix socket on Unix. Set `PGHOST=localhost` to use TCP explicitly. Over TCP, the default `sslmode=prefer` tries TLS first and permits a plaintext fallback. Use `PGSSLMODE=verify-full` or `-connection 'postgis://host/dbname?sslmode=verify-full'` to require TLS and verify the server certificate and hostname.
+### Database connection
 
-All PostgreSQL connections use pgx. When migrating a connection string from lib/pq,
-replace `sslinline` credentials with certificate file paths in `sslcert`, `sslkey`,
-and `sslrootcert`. Remove `binary_parameters` and `disable_prepared_binary_result`.
-Use `application_name` in place of `fallback_application_name`. In URLs, encode spaces as `%20`. A `+` is literal.
-pgx selects query wire formats and always uses binary COPY for initial imports.
+The `-connection` option and the JSON `connection` field accept a URL or PostgreSQL keyword/value pairs. You can use `postgres:` as an alias for `postgis:` in either form. These examples are equivalent.
+
+    -connection postgis://osm@localhost/osm
+    -connection 'postgres: host=localhost dbname=osm user=osm'
+
+Use `-connection postgis://` to let the [pgx driver](https://pkg.go.dev/github.com/jackc/pgx/v5/pgconn#ParseConfig) read settings such as `PGHOST`, `PGDATABASE` and `PGUSER` from the environment.
+
+On Unix, pgx looks for a local socket if no host is set. Set `PGHOST=localhost` to use TCP. Over TCP, the default `sslmode=prefer` tries TLS first but allows an unencrypted connection. Set `PGSSLMODE=verify-full` to require TLS and verify the server certificate and hostname.
 
 
 Documentation

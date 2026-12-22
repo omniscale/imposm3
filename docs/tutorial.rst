@@ -90,7 +90,7 @@ Database connection
 
 The ``import`` command opens a database for ``-write``, ``-optimize``, ``-deployproduction``, ``-revertdeploy``, and ``-removebackup``. A standalone ``-read`` only uses the local cache. The ``diff`` and ``run`` commands use the same connection settings to apply updates.
 
-Supply the connection as a URL (``postgis://username:password@host:port/databasename``) or as PostgreSQL keyword/value pairs after ``postgis:``. For example, these commands connect over TCP and a Unix socket, respectively.
+The ``-connection`` option accepts a URL (``postgis://username:password@host:port/databasename``) or PostgreSQL keyword/value pairs after ``postgis:``. You can use ``postgres:`` as an alias for ``postgis:`` in either form. The following commands connect over TCP and a Unix socket, respectively.
 
 .. code-block:: sh
 
@@ -115,6 +115,14 @@ You can combine reading and writing::
 All tables are prefixed with ``osm_``, e.g. ``roads`` will create the table ``osm_roads``. You can change the prefix by appending ``?prefix=myprefix`` to the connection URL. Use ``NONE`` to disable prefixing::
 
   imposm import -mapping mapping.yml -write -connection 'postgis://osm:osm@localhost/osm?prefix=NONE'
+
+.. note::
+   If you're upgrading from a version that used lib/pq, check your connection string for these changes in pgx.
+
+   * Remove ``binary_parameters`` and ``disable_prepared_binary_result``.
+   * Replace ``fallback_application_name`` with ``application_name``.
+   * If you used ``sslinline``, remove it and supply file paths in ``sslcert``, ``sslkey`` and ``sslrootcert``.
+   * Encode spaces in URL query parameters as ``%20``. pgx treats ``+`` as a literal plus sign.
 
 
 Limit to
